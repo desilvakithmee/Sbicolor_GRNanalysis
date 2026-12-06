@@ -1,0 +1,86 @@
+---
+title: "Field Experiment 2023: Trait data derivation"
+author: "Kithmee de Silva"
+date: "2024-08-22"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+
+knitr::opts_knit$set(root.dir = here::here())
+knitr::opts_chunk$set(echo = TRUE)
+
+library(dplyr)
+library(tidyr)
+library(data.table)
+
+```
+
+```{r formatting data files}
+#calculated values of phiCO2 adjusted to light absorbance - calculated by Elena but this summarizes for each block
+licor.data <- as.data.table(read.csv("Data/Physiology/alldata_gasexchange_round1_field.csv"))
+#compilation of raw data from the light curves with measurements at each light intensity
+lightdata <- as.data.table(read.csv("Data/Physiology/LicorFilesCombined_FLR.csv"))
+
+#experiment design - to assign consistent sample IDs across physiology data and RNA-seq
+exp.design <- read.csv("Data/Experiment-design.csv")
+exp.design$Accession <- gsub("Nieniko_Dagafara","Nieniko Dagafara",exp.design$Accession)
+
+```
+
+
+```{r formatting data files}
+#calculate slopes 
+lm.summary <- licor.data %>%
+  group_by(Block, Accession, Row.position, Canopy.position, Replicate) %>%
+  group_modify(~{
+    data <- .
+    # Create a list to store slope coefficients
+    out <- list(
+      phiCO2max = NA_real_,
+      phiCO2max_int = NA_real_,
+      A.gsw = NA_real_,
+      A.PhiS2 = NA_real_,
+      phiJ = NA_real_,
+      phiG = NA_real_
+    )
+
+    if (sum(!is.na(data$A) & !is.na(data$Qabs)) >= 2) {
+      out$phiCO2max <- coef(lm(A ~ Qabs, data = data, na.action = na.exclude))[2]
+      out$phiCO2max_int <- coef(lm(A ~ Qabs, data = data, na.action = na.exclude))[1]}
+    if (sum(!is.na(data$ETR) & !is.na(data$Qabs)) >= 2) {
+      out$phiJ <- coef(lm(ETR ~ Qabs, data = data, na.action = na.exclude))[2]}
+    if (sum(!is.na(data$gsw) & !is.na(data$Qin)) >= 2) {
+      out$phiG <- coef(lm(gsw ~ Qin, data = data, na.action = na.exclude))[2]}
+  
+    return(as_tibble(out))
+  })
+
+# change phiPS2 and ETR to have separate columns for each light intensity (so each row is one sample)
+PE.data <- data.table::dcast(lightdata, 
+                             Unique.id ~ `Qin_r`,
+                             value.var = c("A","PhiPS2", "ETR","PhiCO2","gsw")) %>% as.data.frame()
+PE.data <- PE.data[,grep("_0",colnames(PE.data), invert = T)]
+
+traitData <- merge(exp.design,lm.summary, 
+                   by = c("Block", "Accession", "Row.position", "Canopy.position", "Replicate"), 
+                   all = T)
+traitData <- merge(traitData, PE.data, by = "Unique.id", all = T)
+
+# calculate PhiPSII / PhiCO2 ratio
+traitData$phiPS2.phiCO2 <- traitData$PhiPS2_100/traitData$PhiCO2_100
+# calculate A / gsw ratio
+traitData$A.gsw <- traitData$A_200/traitData$gsw_200
+# calculate A / PhiPSII ratio
+traitData$A.phiPSII <- traitData$A_200/traitData$PhiPS2_200
+
+envDT <- read.csv("Data/Physiology/EnvironmentSpecData_25-7-2023.csv")
+envDT$Block <- paste0("B",envDT$Block)
+traitData <- merge(traitData, envDT, by = c("Block", "Accession", "Row.position", "Canopy.position"), all = T)
+
+write.csv(traitData, "Data/FieldExperiment2023-traitdata-processed_Dec2025.csv", row.names = F, quote = F)
+
+```
+
+
+

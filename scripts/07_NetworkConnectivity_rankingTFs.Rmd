@@ -1,0 +1,589 @@
+---
+title: "Building subnetworks based on gene-trait correlation"
+author: "Kithmee De Silva & Chaehee Lim"
+date: "2024-12-02"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+knitr::opts_knit$set(root.dir = here::here())
+
+#saved files after running the entire script
+#load("Manuscripts/02_sorghum_photosynthesisGRNs/FigureData/Script07output_GRNtfs.RData")
+```
+
+## 0. Load libraries and set file paths
+```{r, echo=FALSE}
+library(ggplot2)
+library(readr)
+library(dplyr)
+library(tidyr)
+library(plotly)
+library(igraph)
+library(visNetwork)
+library(data.table)
+library(stringr)
+library(tibble)
+library(scales)
+library(ComplexHeatmap)
+
+# path to network file
+network_file       <- "Results/TF-TargetNetworks/ConsensusGRNs/DEGgrn_consensus_groupedmethod_ATACfiltered"
+# path to Gene-trait correlation
+trait_table_coeff  <- "Results/FINAL/GeneTraitCorrelation-PearsonCorrelationCoefficient_filteredDEGs.csv"
+trait_table_padj   <- "Results/FINAL/GeneTraitCorrelation-PearsonCorrelationp-adjustedvalues_filteredDEGs.csv"
+```
+
+## 1. Subnetwork function
+Network file: should have 3 columns for TF, Target, and EdgeScore.
+```{r}
+trait.data <- read.csv(trait_table_padj, row.names = 1)
+GRNdt <- read.csv(network_file)
+
+# rows should be trait and genes as columns!
+if(nrow(trait.data) > 1000){
+  trait.data <- t(trait.data) %>% as.data.frame()
+}
+rownames(trait.data) <- gsub(".cor","",rownames(trait.data))
+# after removing highly correlated traits
+# SPECIFIC TRAITS SELECTED FOR THE PAPER!
+traitcor <- trait.data[c("phiCO2max", "A.gsw", "A.PhiS2", "phiJ","phiG",
+                          "phiPS2.phiCO2", "PhiPS2_50","PhiPS2_200",
+                          "PhiCO2_50", "PhiCO2_200",
+                          "gsw_50", "gsw_200"),]
+
+#get genes for each trait at 0.01 p-value cutoff
+pval <- 0.001
+lapply(rownames(traitcor), function(x){
+  traitcor[x,][which(abs(traitcor[x,]) < pval)] %>% 
+    names}) -> trait.genes
+names(trait.genes) <- rownames(traitcor)
+
+# combine light levels -> but renamed as _200 so that when it comes to BayesAverage of trait, it would map to at least one of the columns
+trait.genes[["PhiPS2_200"]] <- union(trait.genes[["PhiPS2_50"]], trait.genes[["PhiPS2_200"]])
+trait.genes[["PhiCO2_200"]] <- union(trait.genes[["PhiCO2_50"]], trait.genes[["PhiCO2_200"]])
+trait.genes[["gsw_200"]] <- union(trait.genes[["gsw_50"]], trait.genes[["gsw_200"]])
+trait.genes <- trait.genes[!names(trait.genes) %in% c("PhiPS2_50","PhiCO2_50","gsw_50")]
+
+# subnetworks
+lapply(names(trait.genes), function(x){
+  GRNdt[GRNdt$Target %in% trait.genes[[x]],1:3] }) -> trait_subnetwork_results
+names(trait_subnetwork_results) <- names(trait.genes)
+
+```
+
+## 3. Centrality and BayesAvg metrics per trait
+BayesAvg uses r-values (trait_table_coeff), not p-values.
+```{r}
+calculate_traitmetrics_with_centrality <- function(subnetwork_results,
+                                                    trait_data_coeff) {
+  additional_metrics_list <- list()
+
+  for (trait in names(subnetwork_results)) {
+
+    subnetwork_trait_data <- subnetwork_results[[trait]]
+    if (nrow(subnetwork_trait_data) == 0) {
+      warning("Empty subnetwork for trait: ", trait, " — skipping")
+      next
+    }
+
+    subnetwork_trait_data <- as.data.table(subnetwork_trait_data)
+    
+    # Merge with r-value trait data for BayesAvg calculation
+    subnetwork_trait_data <- merge(subnetwork_trait_data,
+                                   trait_data_coeff,
+                                   by.x = "Target", by.y = "Gene",
+                                   all.x = TRUE)
+
+    # Build graph for centrality
+    g <- graph_from_data_frame(subnetwork_trait_data[, .(TF, Target)],
+                                directed = TRUE)
+
+    centrality_measures <- data.frame(
+      TF          = V(g)$name,
+      OutDegree   = igraph::degree(g, mode = "out"),
+      Betweenness = betweenness(g, directed = TRUE),
+      Eigenvector = eigen_centrality(g)$vector
+    )
+
+    # BayesAvg: shrinks mean toward the global minimum to penalise TFs with
+    # few targets. Uses [[]] for safe single-column extraction.
+    prior_weight <- 10
+    minTrait <- min(abs(trait_data_coeff[[trait]]), na.rm = TRUE)
+
+    additional_metrics_trait <- subnetwork_trait_data[, {
+      x <- abs(.SD[[1]])
+      n <- sum(!is.na(x))
+      .(
+        BayesAvg = (sum(x, na.rm = TRUE) + minTrait * prior_weight) /
+                   (n + prior_weight),
+        n_nonNA  = n
+      )
+    }, by = TF, .SDcols = trait]
+
+    metrics_with_centrality <- merge(additional_metrics_trait,
+                                     centrality_measures,
+                                     by = "TF", all.x = TRUE)
+
+    additional_metrics_list[[trait]] <- metrics_with_centrality
+  }
+
+  additional_metrics_list
+}
+```
+
+## 4. Build combined_top_tfs
+```{r}
+# Load full network (3 cols) and r-value trait table
+network_data <- read.csv(network_file)[, c("TF","Target","Average_Score")]
+colnames(network_data) <- c("TF", "Target", "EdgeScore")
+
+trait_data_coeff <- read.csv(trait_table_coeff) %>% as.data.frame()
+colnames(trait_data_coeff) <- gsub(".cor","",colnames(trait_data_coeff))
+names(trait_data_coeff)[1] <- "Gene"
+# names(trait_data_coeff)[-1] <- gsub("\\.", "",
+#                                      sub("\\.cor$", "", names(trait_data_coeff)[-1]))
+
+# Full-network centrality (graph topology across all edges)
+full_network_graph <- graph_from_data_frame(
+  network_data[, c("TF", "Target")], directed = TRUE)
+
+full_network_centrality <- data.frame(
+  TF                      = V(full_network_graph)$name,
+  OutDegree_FullNetwork   = igraph::degree(full_network_graph, mode = "out"),
+  Betweenness_FullNetwork = betweenness(full_network_graph, directed = TRUE),
+  Closeness_FullNetwork   = closeness(full_network_graph, mode = "out"),
+  Eigenvector_FullNetwork = eigen_centrality(full_network_graph)$vector
+)
+
+# Per-trait metrics
+additional_metrics_results <- calculate_traitmetrics_with_centrality(
+  trait_subnetwork_results, trait_data_coeff)
+
+# Initialise combined table from first available trait
+combined_top_tfs <- data.frame(TF = additional_metrics_results[[1]]$TF)
+
+for (trait in names(additional_metrics_results)) {
+  additional_metrics <- additional_metrics_results[[trait]]
+  # Suffix all columns except TF with the trait name
+  colnames(additional_metrics)[-1] <- paste0(colnames(additional_metrics)[-1],
+                                              "_", trait)
+  combined_top_tfs <- left_join(combined_top_tfs, additional_metrics, by = "TF")
+}
+
+# Attach full-network centrality — only for TFs already in combined table
+full_network_centrality_common <- full_network_centrality %>%
+  filter(TF %in% combined_top_tfs$TF)
+
+combined_top_tfs <- left_join(full_network_centrality_common,
+                               combined_top_tfs,
+                               by = "TF")
+```
+
+## 5. Subnetwork enrichment (hypergeometric test)
+```{r}
+subnetwork_enrichment <- function(subnetwork_results,   # named list of subnetwork DFs
+                                   combined_top_tfs,     # TF summary table
+                                   network_data) {       # full network edge table
+
+  for (i in seq_along(subnetwork_results)) {
+
+    subnetwork_name <- names(subnetwork_results)[i]
+
+    p_values <- sapply(combined_top_tfs$TF, function(tf) {
+      m <- sum(network_data$TF == tf)          # TF's targets in full network
+      n <- nrow(network_data) - m              # all other edges
+      k <- nrow(subnetwork_results[[i]])       # size of this subnetwork
+      x <- sum(subnetwork_results[[i]]$TF == tf)  # TF hits in subnetwork
+
+      if (m > 0 && k > 0) {
+        phyper(x - 1, m, n, k, lower.tail = FALSE)
+      } else {
+        NA
+      }
+    })
+
+    fdr_values <- p.adjust(p_values, method = "fdr")
+    combined_top_tfs[[paste0("FDR_", subnetwork_name)]] <- fdr_values
+  }
+
+  combined_top_tfs
+}
+
+# FIX #3: pass both tables as arguments
+combined_top_tfs <- subnetwork_enrichment(trait_subnetwork_results,
+                                           combined_top_tfs,
+                                           network_data)
+```
+
+## 6. Reorder columns and add gene annotations
+```{r}
+reordered_columns <- c("TF",
+                        "OutDegree_FullNetwork", "Betweenness_FullNetwork",
+                        "Closeness_FullNetwork", "Eigenvector_FullNetwork")
+
+for (subnetwork_name in names(trait_subnetwork_results)) {
+  fdr_col        <- paste0("FDR_", subnetwork_name)
+  subnetwork_cols <- grep(subnetwork_name, names(combined_top_tfs), value = TRUE)
+  reordered_columns <- c(reordered_columns,
+                          setdiff(subnetwork_cols, fdr_col),
+                          fdr_col)
+}
+
+# Apply the reorder
+reordered_columns <- intersect(reordered_columns, colnames(combined_top_tfs))
+combined_top_tfs  <- combined_top_tfs[, reordered_columns]
+
+# Gene annotations
+annotation <- read.csv("Data/GeneAnnotations/annotation.csv")
+DEGs       <- read.csv("Manuscripts/02_sorghum_photosynthesisGRNs/FigureData/DESeq_allResCombined_padj0.05.csv",
+                        header = TRUE)
+SbTFs      <- read.csv("Data/GeneAnnotations/Sbicolor.TFs.csv")
+grassiusDT <- read.csv("Data/GeneAnnotations/grassius_tffamily.csv")
+
+combined_top_tfs$DEG           <- DEGs$Modeldesc[match(combined_top_tfs$TF, DEGs$Gene)]
+combined_top_tfs$AthGene.name  <- annotation$Athaliana[match(combined_top_tfs$TF, annotation$Gene)]
+combined_top_tfs$ZmaysGene.name <- annotation$Zmays[match(combined_top_tfs$TF, annotation$Gene)]
+combined_top_tfs$Osativa       <- annotation$Osativa[match(combined_top_tfs$TF, annotation$Gene)]
+combined_top_tfs$TF.family     <- SbTFs$grassiusDB[match(combined_top_tfs$TF, SbTFs$GeneID)]
+combined_top_tfs$grassius.name     <- grassiusDT$protein.name[match(combined_top_tfs$TF, grassiusDT$gene.ID)]
+combined_top_tfs$grassius.name[is.na(combined_top_tfs$grassius.name)] <- combined_top_tfs$TF[is.na(combined_top_tfs$grassius.name)] 
+
+combined_top_tfs <- combined_top_tfs %>%
+  relocate(c("TF.family", "DEG","grassius.name", "AthGene.name", "ZmaysGene.name", "Osativa"),
+           .after = "TF")
+
+print(combined_top_tfs)
+```
+
+## 7. Ranking and scoring
+```{r}
+fullnet_cols <- grep("FullNetwork", colnames(combined_top_tfs), value = TRUE)
+annot_cols   <- c("TF.family", "DEG","grassius.name", "AthGene.name", "ZmaysGene.name", "Osativa")
+
+cols_to_rank <- colnames(combined_top_tfs) %>%
+  setdiff(c("TF", fullnet_cols, annot_cols)) %>%
+  .[. %in% colnames(combined_top_tfs)] 
+#%>% .[!grepl("Betweenness_", ., ignore.case = TRUE)]
+
+# Parse column structure: metric = first token, trait = remainder
+col_meta <- tibble(col = cols_to_rank) %>%
+  mutate(
+    metric = str_extract(col, "^[^_]+"),
+    trait  = str_remove(col, "^[^_]+_"),
+    trait  = str_remove(trait, "\\.cor$"))
+
+# Ranking direction
+descending_metrics <- c("OutDegree", "Betweenness", "BayesAvg", "Eigenvector")
+ascending_metrics  <- c("FDR")
+
+# Step 4: rank each column
+df_ranked <- combined_top_tfs
+
+for (i in seq_len(nrow(col_meta))) {
+  colname <- col_meta$col[i]
+  metric  <- col_meta$metric[i]
+
+  if (metric %in% descending_metrics) {
+    df_ranked[[paste0(colname, "_rank")]] <-
+      rank(-df_ranked[[colname]], ties.method = "average", na.last = "keep")
+
+  } else if (metric %in% ascending_metrics) {
+    df_ranked[[paste0(colname, "_rank")]] <-
+      rank(df_ranked[[colname]], ties.method = "average", na.last = "keep")
+  }
+}
+
+# Step 5: weighted top-10 vote per trait
+# BayesAvg gets 3× weight (direct gene-trait signal)
+# OutDegree/Betweenness/Eigenvector each get 1× (network centrality)
+# FDR weight = 0 → used only as a filter, not in scoring
+METRIC_WEIGHTS <- c(
+  BayesAvg    = 3.0,
+  OutDegree   = 1.0,  
+  Betweenness = 1.0, 
+  Eigenvector = 1.0,
+  FDR         = 0.0
+)
+
+traits <- unique(col_meta$trait)
+
+for (tr in traits) {
+
+  trait_measures <- col_meta %>% filter(trait == tr)
+
+  # FIX #7: warn if no scored measures exist for this trait
+  trait_measures_scored <- trait_measures %>%
+    filter(METRIC_WEIGHTS[metric] > 0)
+
+  if (nrow(trait_measures_scored) == 0) {
+    warning("No scored measures for trait: ", tr, " — skipping")
+    next
+  }
+
+  total_weight <- sum(METRIC_WEIGHTS[trait_measures_scored$metric], na.rm = TRUE)
+
+  weighted_votes <- mapply(function(colname, metric) {
+    rc    <- paste0(colname, "_rank")
+    w     <- METRIC_WEIGHTS[[metric]]
+    # filter top 10 ranked tfs
+    top10 <- as.integer(!is.na(df_ranked[[rc]]) & df_ranked[[rc]] <= 10)
+    # metric weight
+    top10 * w
+  }, trait_measures_scored$col, trait_measures_scored$metric,
+  SIMPLIFY = FALSE)
+
+  df_ranked[[paste0("weighted_votes_", tr)]] <- Reduce(`+`, weighted_votes)
+  df_ranked[[paste0("score_", tr)]] <- df_ranked[[paste0("weighted_votes_", tr)]] / total_weight
+
+  # Raw top-10 count for diagnostics
+  trait_rank_cols <- paste0(trait_measures_scored$col, "_rank")
+  top10_flags     <- lapply(trait_rank_cols, function(rc)
+    as.integer(!is.na(df_ranked[[rc]]) & df_ranked[[rc]] <= 10))
+  df_ranked[[paste0("top10_count_", tr)]] <- Reduce(`+`, top10_flags)
+}
+
+# Step 6: overall score = mean of per-trait scores
+trait_score_cols <- grep("^score_", colnames(df_ranked), value = TRUE)
+
+df_ranked <- df_ranked %>%
+  rowwise() %>%
+  mutate(overall_score = mean(c_across(all_of(trait_score_cols)), na.rm = TRUE)) %>%
+  ungroup()
+
+# Step 7: rank and select top TFs
+df_final <- df_ranked %>% arrange(desc(overall_score))
+top_TFs  <- df_final %>% slice_head(n = 50)
+
+```
+
+## 8. Plots
+```{r}
+#Top-ranked TFs: Figure 3C
+
+tfnames <- read.csv("Manuscripts/02_sorghum_photosynthesisGRNs/FigureData/Supplementary tables - Table S3.csv")
+top_TFs <- read.csv("Manuscripts/02_sorghum_photosynthesisGRNs/Figures/GRNs/tfranked_weightedscore_filteredbyoverallscore_ranks.csv")
+top_TFs$grassius.name <- tfnames$Gene_name[match(top_TFs$TF,tfnames$GeneID)]
+all_TFs <- read.csv("Manuscripts/02_sorghum_photosynthesisGRNs/Figures/GRNs/combinedtoptfs_alldetails_July212026.csv")
+top_TFs$OutDegree_FullNetwork <- all_TFs$OutDegree_FullNetwork[match(top_TFs$TF,all_TFs$TF)]
+top_TFs$Betweenness_FullNetwork <- all_TFs$Betweenness_FullNetwork[match(top_TFs$TF,all_TFs$TF)]
+
+# FIX #6: exclude both empty strings AND NAs from TF.family
+plot_df <- top_TFs %>%
+  filter(TF %in% tfnames$GeneID) %>%
+  arrange(desc(overall_score)) %>%
+  slice_head(n = 30) %>%
+  mutate(grassius.name = factor(grassius.name, levels = grassius.name)) 
+
+# Bar plot: overall score coloured by full-network out-degree
+tfplot <- ggplot(plot_df, aes(x = grassius.name, y = overall_score)) +
+  geom_col(fill = "grey20") +
+  #geom_text(aes(label = TF.family),
+  #          vjust = 0.5, hjust = 1, size = 2.5, angle = 90, colour = "black") +
+  ylab("TF score") +
+  #scale_fill_gradient(low = "grey95", high = "skyblue4") +
+  theme_classic() +
+  theme(axis.text.x  = element_blank(),
+        axis.title.y = element_text(face = "bold"),
+        axis.title.x = element_blank(),
+        axis.ticks   = element_blank(),
+        legend.position = "top")
+
+# outdegree and betweeness
+plot_df %>%
+  select(grassius.name, OutDegree_FullNetwork, Betweenness_FullNetwork) %>%
+  reshape2::melt(value.name = "Value",variable.name = "Metric") %>%
+  mutate(Metric = gsub("_FullNetwork", "", Metric)) -> netdt
+library(ggnewscale)
+netplot <- ggplot() +
+  geom_tile( data = netdt %>% filter(Metric == "OutDegree"),
+    aes(x = grassius.name, y = Metric, fill = Value),
+    color = "black", alpha = 1) +
+  scale_fill_gradient(low = "grey95", high = "mediumpurple4", name = "Outdegree") +
+  new_scale_fill() +
+  geom_tile(data = netdt %>% filter(Metric == "Betweenness"),
+    aes(x = grassius.name, y = Metric, fill = Value),
+    color = "black",  alpha = 1) +  
+  scale_fill_gradient(low = "grey95", high = "steelblue4", name = "Betweenness") +
+  ylab("Metric") +
+  theme_classic() +
+  theme(axis.text.x = element_blank(),
+    axis.title.y = element_text(face = "bold"),
+    axis.title.x = element_blank(),
+    axis.ticks = element_blank(),
+    legend.position = "bottom")
+
+# DEG plot
+plot_df <- plot_df %>%
+  mutate(L   = as.integer(grepl("(^|\\+)L(\\+|$)", DEG)),
+    D   = as.integer(grepl("(^|\\+)D(\\+|$)", DEG)),
+    LxD = as.integer(grepl("(^|\\+)LxD(\\+|$)", DEG)))
+plot_df %>%
+  select(grassius.name, "L","D","LxD") %>%
+  reshape2::melt(value.name = "deg",variable.name = "model") -> degdt
+degplot <- ggplot(degdt, aes(x = grassius.name, y = model, fill = deg)) +
+  geom_tile(color = "black", alpha = 0.8) +
+  ylab("Model") +
+  scale_fill_gradient(low = "grey95", high = "grey50") +
+  theme_classic() +
+  theme(axis.text.x  = element_text(angle = 90, hjust = 1),
+        axis.title.y = element_text(face = "bold"),
+        axis.title.x = element_blank(),
+        axis.ticks   = element_blank(),
+        legend.position = "bottom")
+
+# Tile plot: per-trait top10 count
+# FIX #5: use select() instead of hard-coded column index
+score_df <- plot_df %>%
+  select(grassius.name, starts_with("score_")) %>%
+  reshape2::melt(value.name = "score") %>%
+  mutate(variable = gsub("score_", "", variable))  
+ #%>%  filter(variable %in% c("A.gsw","A.PhiS2","phiG","phiJ"))
+
+# Convert to matrix
+score_mat <- score_df %>%
+  select(grassius.name, variable, score) %>%
+  pivot_wider(names_from = variable, values_from = score, values_fill = 0) %>%
+  tibble::column_to_rownames("grassius.name") %>%
+  as.matrix()
+
+# Cluster traits (rows)
+col_order <- colnames(score_mat)[hclust(dist(t(score_mat)), method = "complete")$order]
+# Apply clustered order
+score_df$variable <- factor(score_df$variable,levels = col_order)
+
+# --- dot matrix, TF x trait ---
+ggplot(filter(score_df, score > 0), aes(y = variable, x = grassius.name)) +
+  geom_point(aes(size = score, fill = score), shape = 21, colour = "white",
+             stroke = 0.4, alpha = 0.9) +
+  scale_size_area(max_size = 5, breaks = c(0.25, 0.5,0.75, 1), name = "Score") +
+  scale_fill_gradient(low = "#cbdacb", high = "#506b2f", name = "Score") +
+  labs(x = NULL, y = NULL) +
+  theme_minimal(base_size = 12) +
+  theme(axis.text.x = element_blank(),
+        panel.grid.minor = element_blank()) -> dotplot
+
+library(patchwork)
+(tfplot / dotplot / netplot/ degplot ) +
+  plot_layout(  heights = c(1.2, 2.5, 0.75, 1),
+    guides = "collect") &
+  theme(legend.position = "bottom") -> combinedplot
+
+score_cols <- grep("^score_", colnames(df_ranked), value = TRUE)
+df_simplified <- df_ranked %>%
+  mutate(across(all_of(score_cols),
+                ~ ifelse(.x > 0, min_rank(desc(replace(.x, .x <= 0, NA))), NA_integer_),
+                .names = "{sub('^score_', 'rank_', .col)}"),
+         overall_rank = min_rank(desc(overall_score))) %>%
+  dplyr::select(TF, all_of(annot_cols), overall_score, overall_rank, starts_with("rank_"))
+
+```
+```{r}
+# Top regulators of the GRN (Figure 3B)
+
+library(ggrepel)
+library(dplyr)
+
+# Top 10 by combined rank
+top_score <- df_final %>%
+  mutate(
+    rank_out = rank(-OutDegree_FullNetwork, ties.method = "first"),
+    rank_bet = rank(-Betweenness_FullNetwork, ties.method = "first"),
+    score = rank_out + rank_bet) %>%
+  arrange(score) %>%
+  slice_head(n = 10)
+
+# Top 5 by outdegree
+top_out <- df_final %>%
+  arrange(desc(OutDegree_FullNetwork)) %>%
+  slice_head(n = 5)
+
+# Top 5 by betweenness
+top_bet <- df_final %>%
+  arrange(desc(Betweenness_FullNetwork)) %>%
+  slice_head(n = 5)
+
+#GLK and GNC genes
+genes <- c("Sobic.003G002600","Sobic.010G096300","Sobic.004G094100",
+           "Sobic.003G049400","Sobic.004G085600","Sobic.010G183600")
+handpick <- df_final %>%
+  filter(TF %in% genes)
+
+# Combine and remove duplicates
+to_label <- bind_rows(top_score, top_out, top_bet, handpick) %>%
+  distinct(TF, .keep_all = TRUE)
+to_label$grassiusname <- grassiusDT$protein.name[match(to_label$TF, grassiusDT$gene.ID)]
+to_label$grassiusname[is.na(to_label$grassiusname)] <- to_label$TF[is.na(to_label$grassiusname)]
+
+highlight_families <- unique(to_label$TF.family)
+highlight_families <- c("CCT/CheY","C3H","WRKY","G2-like","Homeobox","NAC","GATA","bZIP") %>% sort()
+highlight_families <- c("C3H","ERF","G2-like","bHLH","NAC","Nin-like","bZIP","Orphan") %>% sort()
+
+colors8 <- c("#556B2F",  "#9ab25e", "#C1D11c", "mediumpurple4",  "#D8A8D8",
+             "#003274",  "skyblue4", "#8CCAE6")
+colors <- c(colors8, "grey80")
+names(colors) <- c(highlight_families,"Other")
+
+to_label <- to_label %>%
+  mutate(highlight = ifelse(TF.family %in% highlight_families, TF.family, "Other"))
+
+df_final %>%
+  filter(!is.na(TF.family), TF.family != "") %>%
+  #filter(OutDegree_FullNetwork > 0) %>%
+  mutate(highlight = ifelse(TF.family %in% highlight_families, TF.family, "Other"),    
+         point_alpha = ifelse(highlight == "Other", 0.5, 0.8)) %>%
+  ggplot(aes(x = OutDegree_FullNetwork,y=Betweenness_FullNetwork/1000, 
+             colour = highlight)) +
+  geom_point(aes(alpha = point_alpha)) +
+  geom_text_repel(data = to_label, aes(label = grassiusname),  
+                  size = 3,  max.overlaps = Inf) +
+  scale_color_manual(values = colors, name = NULL) +
+  scale_alpha_identity() +
+  labs(x = "Outdegree",y = "Betweeness (x103)") +
+  theme_classic() +
+  theme(axis.title = element_markdown(face = "bold"))-> tfplot2
+tfplot2
+ggsave("Manuscripts/02_sorghum_photosynthesisGRNs/Figures/GRNs/FullGRN_outdegreevsbetweeness_less_v2.pdf",
+       tfplot2, width = 5, height = 3.5)
+```
+
+```{r}
+top10_cols <- grep("^top10_count_", names(df_final), value = TRUE)
+
+trait.tfs <- lapply(top10_cols, function(col) {
+  df_final$grassius.name[df_final[[col]] > 1]})
+names(trait.tfs) <- sub("^top10_count_", "", top10_cols)
+
+Genemat <- ComplexHeatmap::make_comb_mat(trait.tfs)
+ss = ComplexHeatmap::set_size(Genemat)
+cs = ComplexHeatmap::comb_size(Genemat)
+upsetplot <- ComplexHeatmap::UpSet(Genemat, pt_size = unit(2, "mm"), lwd = 2, 
+                      row_names_gp = gpar(fontsize = 8),
+                      comb_order = order(ComplexHeatmap::comb_degree(Genemat), cs),
+                      top_annotation = ComplexHeatmap::upset_top_annotation(Genemat, gp = gpar(fill = "grey30"),
+                                                                            add_numbers = FALSE, 
+                                                                            height = unit(10, "mm"),
+                                        axis_param = list(gp = gpar(fontsize = 8)),show_annotation_name = F))
+upsetplot
+
+# separate out the genes in the overlaps
+all_overlap_genes <- lapply(ComplexHeatmap::comb_name(Genemat), function(nm) {
+  ComplexHeatmap::extract_comb(Genemat, nm)})
+ComplexHeatmap::set_name(Genemat) -> sets
+# set up abbreviations for the long set names
+decode <- function(code, sets) {
+  bits <- strsplit(code, "")[[1]]
+  paste(sets[bits == "1"], collapse = "+")}
+names(all_overlap_genes) <- lapply(ComplexHeatmap::comb_name(Genemat), decode, sets = sets)
+
+
+trait.top <- lapply(top10_cols, function(col) {
+  df_final$grassius.name[df_final[[col]] == max(df_final[[col]])]})
+names(trait.top) <- sub("^top10_count_", "", top10_cols)
+```
+
+
+
+
+

@@ -1,0 +1,275 @@
+---
+title: "DAP seq processing"
+author: "Kithmee de Silva"
+date: "2026-03-27"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+knitr::opts_knit$set(root.dir = here::here())
+
+library(rtracklayer)
+library(GenomicRanges)
+library(data.table)
+library(IRanges)
+library(dplyr)
+library(GeneOverlap)
+library(ggplot2)
+library(RColorBrewer)
+library(ggpubr)
+library(ComplexHeatmap)
+library(tidyr)
+library(purrr)
+library(forcats)
+library(scales)
+library(ggbreak)
+
+```
+
+```{r}
+# ATAC-seq peak file in bigwig format from Lu et al. (2019)
+bw_file <- "Data/DAP-seq/ATAC_Sorghum_rep1.bw"
+# Load once outside the function
+bw <- BigWigFile(bw_file)
+
+# --- function to overlap ATAC peaks with DAP-seq peaks ----
+filter_dap_by_atac_bw <- function(
+    dap_csv,
+    bw,
+    chr_col = "seqnames",
+    start_col = "start",
+    end_col = "end",
+    atac_extend = 50,
+    mean_thresh = NULL,
+    max_thresh = NULL,
+    add_chr_prefix = FALSE,
+    export_csv = TRUE,
+    out_file = NULL
+) {
+  
+  # 1. Read DAP peak file
+  dap_df <- data.table::fread(dap_csv)
+  
+  # Build GRanges
+  dap_gr <- GRanges(
+    seqnames = dap_df[[chr_col]],
+    ranges   = IRanges(start = dap_df[[start_col]], end = dap_df[[end_col]]))
+  
+  # Optional chromosome prefix fix
+  if (add_chr_prefix) {
+    seqlevels(dap_gr) <- paste0("chr", seqlevels(dap_gr))
+    seqnames(dap_gr)  <- paste0("chr", as.character(seqnames(dap_gr)))
+  }
+  
+  # 2. Add metadata safely
+  meta_cols <- setdiff(colnames(dap_df), c(chr_col, start_col, end_col))
+  
+  if (length(meta_cols) > 0) {
+    meta_df <- dap_df[, ..meta_cols]
+    bad_names <- c("seqnames", "ranges", "strand", "seqlevels", "seqlengths",
+                   "isCircular", "start", "end", "width", "element")
+    colnames(meta_df) <- ifelse(
+      colnames(meta_df) %in% bad_names,
+      paste0("meta_", colnames(meta_df)),
+      colnames(meta_df))
+    mcols(dap_gr) <- meta_df
+  }
+  
+  # 3. Import ATAC signal only in DAP regions
+  # Import ATAC intervals overlapping DAP peaks
+  atac_gr <- rtracklayer::import(bw, which = dap_gr)
+  
+  # If nothing overlaps at all
+  if (length(atac_gr) == 0) {
+    dap_gr$ATAC_overlap_pm50 <- FALSE
+    dap_gr$ATAC_mean <- NA_real_
+    dap_gr$ATAC_max  <- NA_real_
+    
+    out_df <- as.data.frame(dap_gr)
+    
+    if (export_csv) {
+      if (is.null(out_file)) {
+        out_file <- sub("\\.csv$", "_ATACfiltered.csv", dap_csv)}
+      data.table::fwrite(out_df, out_file)
+    }
+    return(out_df)
+  }
+  
+  # 4. Extend ATAC intervals by ±50 bp
+  atac_ext_gr <- suppressWarnings(resize(
+    atac_gr,
+    width = width(atac_gr) + (2 * atac_extend),
+    fix = "center"))
+  
+  # Prevent starts < 1
+  start(atac_ext_gr) <- pmax(1, start(atac_ext_gr))
+  
+  # 5. Find overlaps using extended ATAC regions
+  hits_ext <- findOverlaps(dap_gr, atac_ext_gr)
+  
+  # Boolean overlap call
+  dap_gr$ATAC_overlap_pm50 <- FALSE
+  dap_gr$ATAC_overlap_pm50[unique(queryHits(hits_ext))] <- TRUE
+  
+  # 6. Compute ATAC signal summaries using ORIGINAL ATAC intervals -> better signal
+  hits_orig <- findOverlaps(dap_gr, atac_gr)
+  
+  ATAC_mean <- rep(NA_real_, length(dap_gr))
+  ATAC_max  <- rep(NA_real_, length(dap_gr))
+  
+  if (length(hits_orig) > 0) {
+    hit_list <- split(subjectHits(hits_orig), queryHits(hits_orig))
+    
+    for (i in names(hit_list)) {
+      i_num <- as.integer(i)
+      idx <- hit_list[[i]]
+      
+      scores <- mcols(atac_gr)$score[idx]
+      widths <- width(atac_gr[idx])
+      
+      # width-weighted mean signal over overlapping ATAC intervals
+      ATAC_mean[i_num] <- weighted.mean(scores, widths, na.rm = TRUE)
+      ATAC_max[i_num]  <- max(scores, na.rm = TRUE)
+    }
+  }
+  
+  dap_gr$ATAC_mean <- ATAC_mean
+  dap_gr$ATAC_max  <- ATAC_max
+  
+  # 7. Convert to dataframe
+  out_df <- as.data.frame(dap_gr)
+  
+  # 8. Optional filtering by thresholds
+  if (!is.null(mean_thresh)) {
+    out_df <- out_df %>% filter(!is.na(ATAC_mean) & ATAC_mean >= mean_thresh)
+  }
+  
+  if (!is.null(max_thresh)) {
+    out_df <- out_df %>% filter(!is.na(ATAC_max) & ATAC_max >= max_thresh)
+  }
+  
+  # 9. Optional export
+  if (export_csv) {
+    if (is.null(out_file)) {
+      out_file <- sub("\\.csv$", "_ATACfiltered.csv", dap_csv)
+    }
+    data.table::fwrite(out_df, out_file)
+  }
+  
+  return(out_df)
+}
+```
+
+
+```{r}
+# test running for one TF
+tf_res <- filter_dap_by_atac_bw(
+  dap_csv = "Data/DAP-seq/Run2/ARRA_annotated.csv",
+  bw = bw,
+  chr_col = "seqnames",
+  start_col = "start",
+  end_col = "end",
+  atac_extend = 50
+)
+
+head(tf1_res)
+
+dap_files <- list.files("Data/DAP-seq/Run2/",pattern = ".csv",full.names = T)
+out_dir <- "Data/DAP-seq/Run2/"
+for (f in dap_files) {
+  tf_name <- tools::file_path_sans_ext(basename(f))
+  
+  filter_dap_by_atac_bw(
+    dap_csv = f,
+    bw = bw,
+    chr_col = "seqnames",
+    start_col = "start",
+    end_col = "end",
+    atac_extend = 50,
+    export_csv = TRUE,
+    out_file = file.path(out_dir, paste0(tf_name, "_ATACfiltered.csv"))
+  )
+}
+
+```
+
+```{r}
+# GRN predicted edges
+GRNdt <- read.csv("Results/TF-TargetNetworks/ConsensusGRNs/SorghumField2023_IntersectionConsensusNetwork_(Jan 272025).csv")
+TFedges <- split(GRNdt$Target, GRNdt$TF)
+
+# FILTER THE DAP PEAKS FOR GENES WITHIN THE GRN -> set inside the function
+GRNgenes <- unique(unlist(TFedges))
+
+# TF ids for peak files
+dapinfo <- read.delim("Data/DAP-seq/Run2/TFids.tsv", header = T)
+
+# !! ONLY PROMOTER REGION
+#function to get all the targets for each TF from the dap-seq output file - sorted by category
+get_dapseq_targets <- function(folder_path, GRNgenes, pattern = "\\ATACfiltered.csv$", 
+                                        filterforATAC = FALSE, filterATACpeaksignal = FALSE) {
+  
+  # get all matching files with full paths
+  dapfiles <- list.files(folder_path, pattern = pattern, full.names = TRUE)
+  filenames <-  dapinfo$geneid[match(gsub("_annotated_ATACfiltered.csv","",gsub(paste0(folder_path,"/"),"",dapfiles)),dapinfo$TF)]
+  
+   out <- lapply(dapfiles, function(x) {
+    dt <- read.csv(x)
+    # remove specific details in parentheses, e.g. "intron (1 of 3)" -> "intron"
+    dt$annotation <- sub("\\s*\\(.*", "", dt$annotation)
+      
+    keep <- rep(TRUE, nrow(dt))
+    # keep only the peaks with ATAC peak
+    if (isTRUE(filterforATAC)) {
+      keep <- keep & (dt$ATAC_overlap_pm50 )}
+    
+    # keep only the peaks with ATAC peak with a strong signal
+    if (isTRUE(filterATACpeaksignal)) {
+      keep <- keep & (dt$ATAC_max >= 2)}
+    dt <- dt[keep, ]
+    
+    ## keep only genes that are in the GRN
+    dt <- dt[dt$geneId %in% GRNgenes, ]
+    ## filter for promoter
+    dt <- dt %>% filter(annotation %in% "Promoter")
+    # compile all genes
+    gene_list <- dt$geneId %>% unique()
+    
+    # to conserve categories
+    #gene_list <- split(dt$geneId, dt$annotation)
+    #gene_list <- lapply(gene_list, unique)
+    
+    return(gene_list)
+  })
+  names(out) <- filenames
+  return(out)
+}
+
+#Peaks 1 - filtered for ATAC peaks
+dapDT.peaks1.promoter.filtered <- get_dapseq_targets(
+  folder_path = "Data/DAP-seq/Run2/Peaks annotated/",
+  GRNgenes = GRNgenes,
+  filterforATAC = TRUE, filterATACpeaksignal = FALSE)
+
+#Peaks 1 - filtered for ATAC peaks + signal strength (more stringent)
+dapDT.peaks1.promoter.filtered.signal <- get_dapseq_targets(
+  folder_path = "Data/DAP-seq/Run2/Peaks annotated/",
+  GRNgenes = GRNgenes,
+  filterforATAC = TRUE, filterATACpeaksignal = TRUE)
+
+# only GRN genes filtered (no ATAC)
+dapDT.peaks1.promoter <- get_dapseq_targets(
+  folder_path = "Data/DAP-seq/Run2/Peaks annotated/",
+  GRNgenes = GRNgenes,
+  filterforATAC = FALSE)
+
+# filter TFs from the GRN
+TFedges <- TFedges[dapinfo$geneid] %>% purrr::compact()
+# positive control AWN1 not in the GRN!
+```
+
+
+
+
+

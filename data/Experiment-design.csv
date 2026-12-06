@@ -1,0 +1,163 @@
+SampleID,RNAseqID,Group,Accession,Block,Accession.type,Row.position,Canopy.position,Replicate,Licor.id,Unique.id
+B1_BK_IB_1,B1BKBI.1,BKBI,Bassi Kaba,B1,Erectophile,Inner,Bottom,1,BIB1,B1_BIB1
+B1_BK_BB_1,B1BKBO.1,BKBO,Bassi Kaba,B1,Erectophile,Border,Bottom,1,BBB1,B1_BBB1
+B1_BK_IT_1,B1BKTI.1,BKTI,Bassi Kaba,B1,Erectophile,Inner,Top,1,BIT1,B1_BIT1
+B1_BK_BT_1,B1BKTO.1,BKTO,Bassi Kaba,B1,Erectophile,Border,Top,1,BBT1,B1_BBT1
+B1_IS_IB_1,B1ISBI.1,ISBI,IS_11077,B1,Planophile,Inner,Bottom,1,IIB1,B1_IIB1
+B1_IS_BB_1,B1ISBO.1,ISBO,IS_11077,B1,Planophile,Border,Bottom,1,IBB1,B1_IBB1
+B1_IS_IT_1,B1ISTI.1,ISTI,IS_11077,B1,Planophile,Inner,Top,1,IIT1,B1_IIT1
+B1_IS_BT_1,B1ISTO.1,ISTO,IS_11077,B1,Planophile,Border,Top,1,IBT1,B1_IBT1
+B1_Kn_IB_1,B1KnBI.1,KnBI,Keninke,B1,Erectophile,Inner,Bottom,1,KIB1,B1_KIB1
+B1_Kn_BB_1,B1KnBO.1,KnBO,Keninke,B1,Erectophile,Border,Bottom,1,KBB1,B1_KBB1
+B1_Kn_IT_1,B1KnTI.1,KnTI,Keninke,B1,Erectophile,Inner,Top,1,KIT1,B1_KIT1
+B1_Kn_BT_1,B1KnTO.1,KnTO,Keninke,B1,Erectophile,Border,Top,1,KBT1,B1_KBT1
+B1_ND_IB_1,B1NDBI.1,NDBI,Nieniko_Dagafara,B1,Erectophile,Inner,Bottom,1,NIB1,B1_NIB1
+B1_ND_BB_1,B1NDBO.1,NDBO,Nieniko_Dagafara,B1,Erectophile,Border,Bottom,1,NBB1,B1_NBB1
+B1_ND_IT_1,B1NDTI.1,NDTI,Nieniko_Dagafara,B1,Erectophile,Inner,Top,1,NIT1,B1_NIT1
+B1_ND_BT_1,B1NDTO.1,NDTO,Nieniko_Dagafara,B1,Erectophile,Border,Top,1,NBT1,B1_NBT1
+B1_PR_IB_1,B1PRBI.1,PRBI,PRE_0159,B1,Planophile,Inner,Bottom,1,PIB1,B1_PIB1
+B1_PR_BB_1,B1PRBO.1,PRBO,PRE_0159,B1,Planophile,Border,Bottom,1,PBB1,B1_PBB1
+B1_PR_IT_1,B1PRTI.1,PRTI,PRE_0159,B1,Planophile,Inner,Top,1,PIT1,B1_PIT1
+B1_PR_BT_1,B1PRTO.1,PRTO,PRE_0159,B1,Planophile,Border,Top,1,PBT1,B1_PBT1
+B2_BK_IB_1,B2BKBI.1,BKBI,Bassi Kaba,B2,Erectophile,Inner,Bottom,1,BIB1,B2_BIB1
+B2_BK_BB_1,B2BKBO.1,BKBO,Bassi Kaba,B2,Erectophile,Border,Bottom,1,BBB1,B2_BBB1
+B2_BK_IT_1,B2BKTI.1,BKTI,Bassi Kaba,B2,Erectophile,Inner,Top,1,BIT1,B2_BIT1
+B2_BK_BT_1,B2BKTO.1,BKTO,Bassi Kaba,B2,Erectophile,Border,Top,1,BBT1,B2_BBT1
+B2_IS_IB_1,B2ISBI.1,ISBI,IS_11077,B2,Planophile,Inner,Bottom,1,IIB1,B2_IIB1
+B2_IS_BB_1,B2ISBO.1,ISBO,IS_11077,B2,Planophile,Border,Bottom,1,IBB1,B2_IBB1
+B2_IS_IT_1,B2ISTI.1,ISTI,IS_11077,B2,Planophile,Inner,Top,1,IIT1,B2_IIT1
+B2_IS_BT_1,B2ISTO.1,ISTO,IS_11077,B2,Planophile,Border,Top,1,IBT1,B2_IBT1
+B2_Kn_IB_1,B2KnBI.1,KnBI,Keninke,B2,Erectophile,Inner,Bottom,1,KIB1,B2_KIB1
+B2_Kn_BB_1,B2KnBO.1,KnBO,Keninke,B2,Erectophile,Border,Bottom,1,KBB1,B2_KBB1
+B2_Kn_IT_1,B2KnTI.1,KnTI,Keninke,B2,Erectophile,Inner,Top,1,KIT1,B2_KIT1
+B2_Kn_BT_1,B2KnTO.1,KnTO,Keninke,B2,Erectophile,Border,Top,1,KBT1,B2_KBT1
+B2_ND_IB_1,B2NDBI.1,NDBI,Nieniko_Dagafara,B2,Erectophile,Inner,Bottom,1,NIB1,B2_NIB1
+B2_ND_BB_1,B2NDBO.1,NDBO,Nieniko_Dagafara,B2,Erectophile,Border,Bottom,1,NBB1,B2_NBB1
+B2_ND_IT_1,B2NDTI.1,NDTI,Nieniko_Dagafara,B2,Erectophile,Inner,Top,1,NIT1,B2_NIT1
+B2_ND_BT_1,B2NDTO.1,NDTO,Nieniko_Dagafara,B2,Erectophile,Border,Top,1,NBT1,B2_NBT1
+B2_PR_IB_1,B2PRBI.1,PRBI,PRE_0159,B2,Planophile,Inner,Bottom,1,PIB1,B2_PIB1
+B2_PR_BB_1,B2PRBO.1,PRBO,PRE_0159,B2,Planophile,Border,Bottom,1,PBB1,B2_PBB1
+B2_PR_IT_1,B2PRTI.1,PRTI,PRE_0159,B2,Planophile,Inner,Top,1,PIT1,B2_PIT1
+B2_PR_BT_1,B2PRTO.1,PRTO,PRE_0159,B2,Planophile,Border,Top,1,PBT1,B2_PBT1
+B3_BK_IB_1,B3BKBI.1,BKBI,Bassi Kaba,B3,Erectophile,Inner,Bottom,1,BIB1,B3_BIB1
+B3_BK_BB_1,B3BKBO.1,BKBO,Bassi Kaba,B3,Erectophile,Border,Bottom,1,BBB1,B3_BBB1
+B3_BK_IT_1,B3BKTI.1,BKTI,Bassi Kaba,B3,Erectophile,Inner,Top,1,BIT1,B3_BIT1
+B3_BK_BT_1,B3BKTO.1,BKTO,Bassi Kaba,B3,Erectophile,Border,Top,1,BBT1,B3_BBT1
+B3_IS_IB_1,B3ISBI.1,ISBI,IS_11077,B3,Planophile,Inner,Bottom,1,IIB1,B3_IIB1
+B3_IS_BB_1,B3ISBO.1,ISBO,IS_11077,B3,Planophile,Border,Bottom,1,IBB1,B3_IBB1
+B3_IS_IT_1,B3ISTI.1,ISTI,IS_11077,B3,Planophile,Inner,Top,1,IIT1,B3_IIT1
+B3_IS_BT_1,B3ISTO.1,ISTO,IS_11077,B3,Planophile,Border,Top,1,IBT1,B3_IBT1
+B3_Kn_IB_1,B3KnBI.1,KnBI,Keninke,B3,Erectophile,Inner,Bottom,1,KIB1,B3_KIB1
+B3_Kn_BB_1,B3KnBO.1,KnBO,Keninke,B3,Erectophile,Border,Bottom,1,KBB1,B3_KBB1
+B3_Kn_IT_1,B3KnTI.1,KnTI,Keninke,B3,Erectophile,Inner,Top,1,KIT1,B3_KIT1
+B3_Kn_BT_1,B3KnTO.1,KnTO,Keninke,B3,Erectophile,Border,Top,1,KBT1,B3_KBT1
+B3_ND_IB_1,B3NDBI.1,NDBI,Nieniko_Dagafara,B3,Erectophile,Inner,Bottom,1,NIB1,B3_NIB1
+B3_ND_BB_1,B3NDBO.1,NDBO,Nieniko_Dagafara,B3,Erectophile,Border,Bottom,1,NBB1,B3_NBB1
+B3_ND_IT_1,B3NDTI.1,NDTI,Nieniko_Dagafara,B3,Erectophile,Inner,Top,1,NIT1,B3_NIT1
+B3_ND_BT_1,B3NDTO.1,NDTO,Nieniko_Dagafara,B3,Erectophile,Border,Top,1,NBT1,B3_NBT1
+B3_PR_IB_1,B3PRBI.1,PRBI,PRE_0159,B3,Planophile,Inner,Bottom,1,PIB1,B3_PIB1
+B3_PR_BB_1,B3PRBO.1,PRBO,PRE_0159,B3,Planophile,Border,Bottom,1,PBB1,B3_PBB1
+B3_PR_IT_1,B3PRTI.1,PRTI,PRE_0159,B3,Planophile,Inner,Top,1,PIT1,B3_PIT1
+B3_PR_BT_1,B3PRTO.1,PRTO,PRE_0159,B3,Planophile,Border,Top,1,PBT1,B3_PBT1
+B4_BK_IB_1,B4BKBI.1,BKBI,Bassi Kaba,B4,Erectophile,Inner,Bottom,1,BIB1,B4_BIB1
+B4_BK_BB_1,B4BKBO.1,BKBO,Bassi Kaba,B4,Erectophile,Border,Bottom,1,BBB1,B4_BBB1
+B4_BK_IT_1,B4BKTI.1,BKTI,Bassi Kaba,B4,Erectophile,Inner,Top,1,BIT1,B4_BIT1
+B4_BK_BT_1,B4BKTO.1,BKTO,Bassi Kaba,B4,Erectophile,Border,Top,1,BBT1,B4_BBT1
+B4_IS_IB_1,B4ISBI.1,ISBI,IS_11077,B4,Planophile,Inner,Bottom,1,IIB1,B4_IIB1
+B4_IS_BB_1,B4ISBO.1,ISBO,IS_11077,B4,Planophile,Border,Bottom,1,IBB1,B4_IBB1
+B4_IS_IT_1,B4ISTI.1,ISTI,IS_11077,B4,Planophile,Inner,Top,1,IIT1,B4_IIT1
+B4_IS_BT_1,B4ISTO.1,ISTO,IS_11077,B4,Planophile,Border,Top,1,IBT1,B4_IBT1
+B4_Kn_IB_1,B4KnBI.1,KnBI,Keninke,B4,Erectophile,Inner,Bottom,1,KIB1,B4_KIB1
+B4_Kn_BB_1,B4KnBO.1,KnBO,Keninke,B4,Erectophile,Border,Bottom,1,KBB1,B4_KBB1
+B4_Kn_IT_1,B4KnTI.1,KnTI,Keninke,B4,Erectophile,Inner,Top,1,KIT1,B4_KIT1
+B4_Kn_BT_1,B4KnTO.1,KnTO,Keninke,B4,Erectophile,Border,Top,1,KBT1,B4_KBT1
+B4_ND_IB_1,B4NDBI.1,NDBI,Nieniko_Dagafara,B4,Erectophile,Inner,Bottom,1,NIB1,B4_NIB1
+B4_ND_BB_1,B4NDBO.1,NDBO,Nieniko_Dagafara,B4,Erectophile,Border,Bottom,1,NBB1,B4_NBB1
+B4_ND_IT_1,B4NDTI.1,NDTI,Nieniko_Dagafara,B4,Erectophile,Inner,Top,1,NIT1,B4_NIT1
+B4_ND_BT_1,B4NDTO.1,NDTO,Nieniko_Dagafara,B4,Erectophile,Border,Top,1,NBT1,B4_NBT1
+B4_PR_IB_1,B4PRBI.1,PRBI,PRE_0159,B4,Planophile,Inner,Bottom,1,PIB1,B4_PIB1
+B4_PR_BB_1,B4PRBO.1,PRBO,PRE_0159,B4,Planophile,Border,Bottom,1,PBB1,B4_PBB1
+B4_PR_IT_1,B4PRTI.1,PRTI,PRE_0159,B4,Planophile,Inner,Top,1,PIT1,B4_PIT1
+B4_PR_BT_1,B4PRTO.1,PRTO,PRE_0159,B4,Planophile,Border,Top,1,PBT1,B4_PBT1
+B1_BK_IB_2,B1BKBI.2,BKBI,Bassi Kaba,B1,Erectophile,Inner,Bottom,2,BIB2,B1_BIB2
+B1_BK_BB_2,B1BKBO.2,BKBO,Bassi Kaba,B1,Erectophile,Border,Bottom,2,BBB2,B1_BBB2
+B1_BK_IT_2,B1BKTI.2,BKTI,Bassi Kaba,B1,Erectophile,Inner,Top,2,BIT2,B1_BIT2
+B1_BK_BT_2,B1BKTO.2,BKTO,Bassi Kaba,B1,Erectophile,Border,Top,2,BBT2,B1_BBT2
+B1_IS_IB_2,B1ISBI.2,ISBI,IS_11077,B1,Planophile,Inner,Bottom,2,IIB2,B1_IIB2
+B1_IS_BB_2,B1ISBO.2,ISBO,IS_11077,B1,Planophile,Border,Bottom,2,IBB2,B1_IBB2
+B1_IS_IT_2,B1ISTI.2,ISTI,IS_11077,B1,Planophile,Inner,Top,2,IIT2,B1_IIT2
+B1_IS_BT_2,B1ISTO.2,ISTO,IS_11077,B1,Planophile,Border,Top,2,IBT2,B1_IBT2
+B1_Kn_IB_2,B1KnBI.2,KnBI,Keninke,B1,Erectophile,Inner,Bottom,2,KIB2,B1_KIB2
+B1_Kn_BB_2,B1KnBO.2,KnBO,Keninke,B1,Erectophile,Border,Bottom,2,KBB2,B1_KBB2
+B1_Kn_IT_2,B1KnTI.2,KnTI,Keninke,B1,Erectophile,Inner,Top,2,KIT2,B1_KIT2
+B1_Kn_BT_2,B1KnTO.2,KnTO,Keninke,B1,Erectophile,Border,Top,2,KBT2,B1_KBT2
+B1_ND_IB_2,B1NDBI.2,NDBI,Nieniko_Dagafara,B1,Erectophile,Inner,Bottom,2,NIB2,B1_NIB2
+B1_ND_BB_2,B1NDBO.2,NDBO,Nieniko_Dagafara,B1,Erectophile,Border,Bottom,2,NBB2,B1_NBB2
+B1_ND_IT_2,B1NDTI.2,NDTI,Nieniko_Dagafara,B1,Erectophile,Inner,Top,2,NIT2,B1_NIT2
+B1_ND_BT_2,B1NDTO.2,NDTO,Nieniko_Dagafara,B1,Erectophile,Border,Top,2,NBT2,B1_NBT2
+B1_PR_IB_2,B1PRBI.2,PRBI,PRE_0159,B1,Planophile,Inner,Bottom,2,PIB2,B1_PIB2
+B1_PR_BB_2,B1PRBO.2,PRBO,PRE_0159,B1,Planophile,Border,Bottom,2,PBB2,B1_PBB2
+B1_PR_IT_2,B1PRTI.2,PRTI,PRE_0159,B1,Planophile,Inner,Top,2,PIT2,B1_PIT2
+B1_PR_BT_2,B1PRTO.2,PRTO,PRE_0159,B1,Planophile,Border,Top,2,PBT2,B1_PBT2
+B2_BK_IB_2,B2BKBI.2,BKBI,Bassi Kaba,B2,Erectophile,Inner,Bottom,2,BIB2,B2_BIB2
+B2_BK_BB_2,B2BKBO.2,BKBO,Bassi Kaba,B2,Erectophile,Border,Bottom,2,BBB2,B2_BBB2
+B2_BK_IT_2,B2BKTI.2,BKTI,Bassi Kaba,B2,Erectophile,Inner,Top,2,BIT2,B2_BIT2
+B2_BK_BT_2,B2BKTO.2,BKTO,Bassi Kaba,B2,Erectophile,Border,Top,2,BBT2,B2_BBT2
+B2_IS_IB_2,B2ISBI.2,ISBI,IS_11077,B2,Planophile,Inner,Bottom,2,IIB2,B2_IIB2
+B2_IS_BB_2,B2ISBO.2,ISBO,IS_11077,B2,Planophile,Border,Bottom,2,IBB2,B2_IBB2
+B2_IS_IT_2,B2ISTI.2,ISTI,IS_11077,B2,Planophile,Inner,Top,2,IIT2,B2_IIT2
+B2_IS_BT_2,B2ISTO.2,ISTO,IS_11077,B2,Planophile,Border,Top,2,IBT2,B2_IBT2
+B2_Kn_IB_2,B2KnBI.2,KnBI,Keninke,B2,Erectophile,Inner,Bottom,2,KIB2,B2_KIB2
+B2_Kn_BB_2,B2KnBO.2,KnBO,Keninke,B2,Erectophile,Border,Bottom,2,KBB2,B2_KBB2
+B2_Kn_IT_2,B2KnTI.2,KnTI,Keninke,B2,Erectophile,Inner,Top,2,KIT2,B2_KIT2
+B2_Kn_BT_2,B2KnTO.2,KnTO,Keninke,B2,Erectophile,Border,Top,2,KBT2,B2_KBT2
+B2_ND_IB_2,B2NDBI.2,NDBI,Nieniko_Dagafara,B2,Erectophile,Inner,Bottom,2,NIB2,B2_NIB2
+B2_ND_BB_2,B2NDBO.2,NDBO,Nieniko_Dagafara,B2,Erectophile,Border,Bottom,2,NBB2,B2_NBB2
+B2_ND_IT_2,B2NDTI.2,NDTI,Nieniko_Dagafara,B2,Erectophile,Inner,Top,2,NIT2,B2_NIT2
+B2_ND_BT_2,B2NDTO.2,NDTO,Nieniko_Dagafara,B2,Erectophile,Border,Top,2,NBT2,B2_NBT2
+B2_PR_IB_2,B2PRBI.2,PRBI,PRE_0159,B2,Planophile,Inner,Bottom,2,PIB2,B2_PIB2
+B2_PR_BB_2,B2PRBO.2,PRBO,PRE_0159,B2,Planophile,Border,Bottom,2,PBB2,B2_PBB2
+B2_PR_IT_2,B2PRTI.2,PRTI,PRE_0159,B2,Planophile,Inner,Top,2,PIT2,B2_PIT2
+B2_PR_BT_2,B2PRTO.2,PRTO,PRE_0159,B2,Planophile,Border,Top,2,PBT2,B2_PBT2
+B3_BK_IB_2,B3BKBI.2,BKBI,Bassi Kaba,B3,Erectophile,Inner,Bottom,2,BIB2,B3_BIB2
+B3_BK_BB_2,B3BKBO.2,BKBO,Bassi Kaba,B3,Erectophile,Border,Bottom,2,BBB2,B3_BBB2
+B3_BK_IT_2,B3BKTI.2,BKTI,Bassi Kaba,B3,Erectophile,Inner,Top,2,BIT2,B3_BIT2
+B3_BK_BT_2,B3BKTO.2,BKTO,Bassi Kaba,B3,Erectophile,Border,Top,2,BBT2,B3_BBT2
+B3_IS_IB_2,B3ISBI.2,ISBI,IS_11077,B3,Planophile,Inner,Bottom,2,IIB2,B3_IIB2
+B3_IS_BB_2,B3ISBO.2,ISBO,IS_11077,B3,Planophile,Border,Bottom,2,IBB2,B3_IBB2
+B3_IS_IT_2,B3ISTI.2,ISTI,IS_11077,B3,Planophile,Inner,Top,2,IIT2,B3_IIT2
+B3_IS_BT_2,B3ISTO.2,ISTO,IS_11077,B3,Planophile,Border,Top,2,IBT2,B3_IBT2
+B3_Kn_IB_2,B3KnBI.2,KnBI,Keninke,B3,Erectophile,Inner,Bottom,2,KIB2,B3_KIB2
+B3_Kn_BB_2,B3KnBO.2,KnBO,Keninke,B3,Erectophile,Border,Bottom,2,KBB2,B3_KBB2
+B3_Kn_IT_2,B3KnTI.2,KnTI,Keninke,B3,Erectophile,Inner,Top,2,KIT2,B3_KIT2
+B3_Kn_BT_2,B3KnTO.2,KnTO,Keninke,B3,Erectophile,Border,Top,2,KBT2,B3_KBT2
+B3_ND_IB_2,B3NDBI.2,NDBI,Nieniko_Dagafara,B3,Erectophile,Inner,Bottom,2,NIB2,B3_NIB2
+B3_ND_BB_2,B3NDBO.2,NDBO,Nieniko_Dagafara,B3,Erectophile,Border,Bottom,2,NBB2,B3_NBB2
+B3_ND_IT_2,B3NDTI.2,NDTI,Nieniko_Dagafara,B3,Erectophile,Inner,Top,2,NIT2,B3_NIT2
+B3_ND_BT_2,B3NDTO.2,NDTO,Nieniko_Dagafara,B3,Erectophile,Border,Top,2,NBT2,B3_NBT2
+B3_PR_IB_2,B3PRBI.2,PRBI,PRE_0159,B3,Planophile,Inner,Bottom,2,PIB2,B3_PIB2
+B3_PR_BB_2,B3PRBO.2,PRBO,PRE_0159,B3,Planophile,Border,Bottom,2,PBB2,B3_PBB2
+B3_PR_IT_2,B3PRTI.2,PRTI,PRE_0159,B3,Planophile,Inner,Top,2,PIT2,B3_PIT2
+B3_PR_BT_2,B3PRTO.2,PRTO,PRE_0159,B3,Planophile,Border,Top,2,PBT2,B3_PBT2
+B4_BK_IB_2,B4BKBI.2,BKBI,Bassi Kaba,B4,Erectophile,Inner,Bottom,2,BIB2,B4_BIB2
+B4_BK_BB_2,B4BKBO.2,BKBO,Bassi Kaba,B4,Erectophile,Border,Bottom,2,BBB2,B4_BBB2
+B4_BK_IT_2,B4BKTI.2,BKTI,Bassi Kaba,B4,Erectophile,Inner,Top,2,BIT2,B4_BIT2
+B4_BK_BT_2,B4BKTO.2,BKTO,Bassi Kaba,B4,Erectophile,Border,Top,2,BBT2,B4_BBT2
+B4_IS_IB_2,B4ISBI.2,ISBI,IS_11077,B4,Planophile,Inner,Bottom,2,IIB2,B4_IIB2
+B4_IS_BB_2,B4ISBO.2,ISBO,IS_11077,B4,Planophile,Border,Bottom,2,IBB2,B4_IBB2
+B4_IS_IT_2,B4ISTI.2,ISTI,IS_11077,B4,Planophile,Inner,Top,2,IIT2,B4_IIT2
+B4_IS_BT_2,B4ISTO.2,ISTO,IS_11077,B4,Planophile,Border,Top,2,IBT2,B4_IBT2
+B4_Kn_IB_2,B4KnBI.2,KnBI,Keninke,B4,Erectophile,Inner,Bottom,2,KIB2,B4_KIB2
+B4_Kn_BB_2,B4KnBO.2,KnBO,Keninke,B4,Erectophile,Border,Bottom,2,KBB2,B4_KBB2
+B4_Kn_IT_2,B4KnTI.2,KnTI,Keninke,B4,Erectophile,Inner,Top,2,KIT2,B4_KIT2
+B4_Kn_BT_2,B4KnTO.2,KnTO,Keninke,B4,Erectophile,Border,Top,2,KBT2,B4_KBT2
+B4_ND_IB_2,B4NDBI.2,NDBI,Nieniko_Dagafara,B4,Erectophile,Inner,Bottom,2,NIB2,B4_NIB2
+B4_ND_BB_2,B4NDBO.2,NDBO,Nieniko_Dagafara,B4,Erectophile,Border,Bottom,2,NBB2,B4_NBB2
+B4_ND_IT_2,B4NDTI.2,NDTI,Nieniko_Dagafara,B4,Erectophile,Inner,Top,2,NIT2,B4_NIT2
+B4_ND_BT_2,B4NDTO.2,NDTO,Nieniko_Dagafara,B4,Erectophile,Border,Top,2,NBT2,B4_NBT2
+B4_PR_IB_2,B4PRBI.2,PRBI,PRE_0159,B4,Planophile,Inner,Bottom,2,PIB2,B4_PIB2
+B4_PR_BB_2,B4PRBO.2,PRBO,PRE_0159,B4,Planophile,Border,Bottom,2,PBB2,B4_PBB2
+B4_PR_IT_2,B4PRTI.2,PRTI,PRE_0159,B4,Planophile,Inner,Top,2,PIT2,B4_PIT2
+B4_PR_BT_2,B4PRTO.2,PRTO,PRE_0159,B4,Planophile,Border,Top,2,PBT2,B4_PBT2
+B2_ND_BB_3,B2NDBO.3,NDBO,Nieniko_Dagafara,B2,Erectophile,Border,Bottom,3,NBB3,B2_NBB3
+B2_ND_BT_3,B2NDTO.3,NDTO,Nieniko_Dagafara,B2,Erectophile,Border,Top,3,NBT3,B2_NBT3

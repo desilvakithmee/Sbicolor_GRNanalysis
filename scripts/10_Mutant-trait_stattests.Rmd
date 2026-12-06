@@ -1,0 +1,287 @@
+---
+title: "EMS mutant physiology: statistics and plots"
+author: "Kithmee De Silva"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+knitr::opts_knit$set(root.dir = here::here())
+```
+
+## 0. Libraries, settings and colours
+
+```{r libraries}
+library(dplyr)
+library(tidyr)
+library(purrr)
+library(ggplot2)
+library(ggtext)
+library(patchwork)
+library(lme4)
+library(lmerTest)
+library(emmeans)
+
+emm_options(lmer.df = "satterthwaite")
+
+out_dir <- "Manuscripts/02_sorghum_photosynthesisGRNs/Figures/Mutants"
+dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+# cairo_pdf is used in ggsave() so that Greek letters and minus signs render correctly
+
+# lines included in the paper
+selected_lines <- c("BTx623", "SbARR29", "SbWHIRLY2", "SbbHLH129", "SbMYB103", "SbC3H18",
+                    "SbC3H27", "SbGLK14", "SbbHLH76", "SbGRAS24", "SbMYR38")
+
+line_colors <- c(
+  "BTx623"    = "#436179", "SbARR29"  = "#7570c3", "SbWHIRLY2" = "#A6761D",
+  "SbbHLH129" = "#8A6F6A", "SbMYB103" = "#C1D16B", "SbC3H27"   = "#80708A",
+  "SbC3H18"   = "#CAB11B", "SbGLK14"  = "#A76F71", "SbMYR38"   = "#71836A",
+  "SbGRAS24"  = "#586b99", "SbbHLH76" = "grey40")
+
+# significance stars
+sig_stars <- function(p) {
+  as.character(cut(p, c(-Inf, 0.001, 0.01, 0.05, Inf),
+                   labels = c("***", "**", "*", "ns"), right = FALSE))
+}
+```
+
+## 1. Data
+
+One row per plant; trait columns are named `trait_PPFD` (e.g. `A_200`) or are derived traits
+(ΦCO₂,max, ΦJ, ΦG, ΦPSII/ΦCO₂, A/g<sub>sw</sub> (`Wi`), A/ΦPSII).
+
+```{r data}
+alldata <- read.csv("Data/DOE sorghum mutant 2026/licordata_derived_combined.csv", check.names = FALSE)
+
+dat <- alldata %>%
+  mutate(Gene = trimws(Gene), Screen = factor(trimws(Screen))) %>%
+  filter(Gene %in% selected_lines) %>%
+  mutate(Gene  = relevel(factor(Gene, levels = selected_lines), ref = "BTx623"),
+         plant = paste(Screen, Gene, Replicate, sep = "_"))
+
+count(dat, Screen, Gene)
+```
+
+## 2. Outlier removal
+```{r outliers}
+flag_iqr <- function(x, k = 1.5) {
+  if (sum(!is.na(x)) < 4) return(rep(FALSE, length(x)))
+  q   <- quantile(x, c(0.25, 0.75), na.rm = TRUE)
+  iqr <- diff(q)
+  !is.na(x) & (x < q[1] - k * iqr | x > q[2] + k * iqr)
+}
+
+trait_cols <- setdiff(names(dat)[sapply(dat, is.numeric)], "Replicate")
+
+dat_clean <- dat %>%
+  group_by(Screen, Gene) %>%
+  mutate(across(all_of(trait_cols), ~ replace(.x, flag_iqr(.x), NA))) %>%
+  ungroup()
+
+# number of values removed per trait
+removed <- tibble(trait   = trait_cols,
+                  removed = colSums(is.na(dat_clean[trait_cols])) - colSums(is.na(dat[trait_cols])))
+filter(removed, removed > 0)
+write.csv(removed, file.path(out_dir, "Mutant_outliers_removed.csv"), row.names = FALSE)
+```
+
+## 3. Light-response curves (mixed models)
+
+- linear mixed model per screen and trait (value ~ line × PPFD + (1 | plant)), with Dunnett's contrasts against BTx623 over the whole curve and at each light level.
+
+```{r curves-stats}
+# The 70 µmol m⁻² s⁻¹ step is excluded (unstable g<sub>sw</sub> readings in some instruments in screen 2), as are the saturating 1600 µmol m⁻² s⁻¹ points.
+
+curve_traits <- c("A", "gsw", "PhiPS2", "ETR", "PhiCO2")
+
+curve_long <- dat_clean %>%
+  select(Screen, Gene, Replicate, plant,
+         matches(paste0("^(", paste(curve_traits, collapse = "|"), ")_[0-9]+$"))) %>%
+  pivot_longer(-c(Screen, Gene, Replicate, plant),
+               names_to = c("trait", "PPFD"), names_pattern = "^(.*)_([0-9]+)$",
+               values_to = "value") %>%
+  mutate(PPFD = as.numeric(PPFD)) %>%
+  filter(PPFD %in% c(50, 100, 150, 200))
+
+# one screen x one trait: whole-curve and per-light Dunnett contrasts against BTx623
+fit_curve <- function(d) {
+  d <- d %>%
+    mutate(Gene   = relevel(factor(as.character(Gene)), ref = "BTx623"),
+           PPFD_f = factor(PPFD))
+  fit <- lmer(value ~ Gene * PPFD_f + (1 | plant), data = d)
+
+  overall <- emmeans(fit, ~ Gene) %>%
+    contrast("trt.vs.ctrl", ref = 1, adjust = "dunnett") %>%
+    as.data.frame() %>%
+    mutate(PPFD = NA_real_)
+  by_light <- emmeans(fit, ~ Gene | PPFD_f) %>%
+    contrast("trt.vs.ctrl", ref = 1, adjust = "dunnett") %>%
+    as.data.frame() %>%
+    mutate(PPFD = as.numeric(as.character(PPFD_f))) %>%
+    select(-PPFD_f)
+
+  bind_rows(overall = overall, by_light = by_light, .id = "level")
+}
+
+curve_stats <- curve_long %>%
+  group_by(Screen, trait) %>%
+  group_modify(~ fit_curve(.x)) %>%
+  ungroup() %>%
+  mutate(Mutant = sub(" - BTx623", "", contrast),
+         stars  = sig_stars(p.value))
+
+write.csv(curve_stats, file.path(out_dir, "Mutant_lightcurves_mixedmodel_stats.csv"), row.names = FALSE)
+
+# whole-curve differences that were significant
+curve_stats %>% filter(level == "overall", p.value < 0.05)
+```
+
+```{r curves-plots, fig.width = 8, fig.height = 3}
+plot_curve <- function(tr, ylab) {
+  summ <- curve_long %>%
+    filter(trait == tr) %>%
+    group_by(Screen, Gene, PPFD) %>%
+    summarise(mean = mean(value, na.rm = TRUE),
+              se   = sd(value, na.rm = TRUE) / sqrt(sum(!is.na(value))),
+              .groups = "drop")
+  st  <- filter(curve_stats, trait == tr)
+  rng <- diff(range(summ$mean, na.rm = TRUE))
+
+  # stars at single light levels, stacked above the highest error bar
+  stars_df <- st %>%
+    filter(level == "by_light", p.value < 0.05) %>%
+    left_join(summ %>% group_by(Screen, PPFD) %>%
+                summarise(top = max(mean + se, na.rm = TRUE), .groups = "drop"),
+              by = c("Screen", "PPFD")) %>%
+    group_by(Screen, PPFD) %>%
+    mutate(y = top + rng * 0.08 * row_number()) %>%
+    ungroup()
+
+  # whole-curve result for each mutant (purple text)
+  overall_lab <- st %>%
+    filter(level == "overall") %>%
+    group_by(Screen) %>%
+    summarise(lab = paste0(Mutant, ": ", stars, collapse = "\n"), .groups = "drop")
+
+  pd <- position_dodge(width = 8)
+  ggplot(summ, aes(PPFD, mean, colour = Gene, group = Gene)) +
+    geom_errorbar(aes(ymin = mean - se, ymax = mean + se), width = 6, alpha = 0.7, position = pd) +
+    geom_line(linewidth = 0.5, position = pd) +
+    geom_point(size = 1.5, position = pd) +
+    geom_text(data = stars_df, aes(PPFD, y, label = stars, colour = Mutant),
+              inherit.aes = FALSE, size = 3, show.legend = FALSE) +
+    geom_text(data = overall_lab, aes(-Inf, Inf, label = lab), inherit.aes = FALSE,
+              hjust = -0.05, vjust = 1.2, size = 2.5, lineheight = 0.9, colour = "mediumpurple4") +
+    facet_wrap(~ Screen) +
+    scale_colour_manual(values = line_colors, name = "Line") +
+    scale_y_continuous(expand = expansion(mult = c(0.05, 0.3))) +
+    labs(x = "PPFD (µmol m<sup>−2</sup> s<sup>−1</sup>)", y = ylab) +
+    theme_bw(base_size = 9) +
+    theme(axis.title.x = element_markdown(), axis.title.y = element_markdown(face = "bold"),
+          strip.background = element_blank(), strip.text = element_text(face = "bold"),
+          panel.grid = element_blank())
+}
+
+p_A      <- plot_curve("A",      "*A* (µmol m<sup>−2</sup> s<sup>−1</sup>)")
+p_gsw    <- plot_curve("gsw",    "*g*<sub>sw</sub> (mol m<sup>−2</sup> s<sup>−1</sup>)")
+p_phiPS2 <- plot_curve("PhiPS2", "Φ<sub>PSII</sub>")
+p_ETR    <- plot_curve("ETR",    "ETR (µmol m<sup>−2</sup> s<sup>−1</sup>)")
+p_phiCO2 <- plot_curve("PhiCO2", "Φ<sub>CO2</sub> (mol mol<sup>−1</sup>)")
+
+curves <- (p_A / p_gsw / p_phiPS2 / p_ETR / p_phiCO2) + plot_layout(guides = "collect")
+curves
+
+ggsave(file.path(out_dir, "Mutant_lightresponse_curves.pdf"), curves, width = 8, height = 12, device = cairo_pdf)
+```
+
+## 4. Single-light and derived traits
+- t-test of each mutant against BTx623 within each screen
+
+```{r traits-stats}
+point_traits <- c(
+  phiCO2max      = "Φ<sub>CO2,max</sub>",
+  phiJ           = "Φ<sub>J</sub>",
+  phiG           = "Φ<sub>G</sub>",
+  phiPSII.phiCO2 = "Φ<sub>PSII</sub>/Φ<sub>CO2</sub>",
+  Wi             = "*A*/*g*<sub>sw</sub>",
+  A.phiPS2       = "*A*/Φ<sub>PSII</sub>",
+  A_200          = "*A*<sub>200</sub>",
+  gsw_200        = "*g*<sub>sw,200</sub>",
+  PhiPS2_200     = "Φ<sub>PSII,200</sub>",
+  ETR_200        = "ETR<sub>200</sub>")
+
+point_long <- dat_clean %>%
+  select(Screen, Gene, plant, all_of(names(point_traits))) %>%
+  pivot_longer(all_of(names(point_traits)), names_to = "trait", values_to = "value")
+
+# each mutant vs the BTx623 plants of the same screen
+welch_vs_ctrl <- function(d) {
+  ctrl <- d$value[d$Gene == "BTx623"]
+  d %>%
+    filter(Gene != "BTx623") %>%
+    group_by(Gene) %>%
+    summarise(n          = sum(!is.na(value)),
+              mean       = mean(value, na.rm = TRUE),
+              ctrl_mean  = mean(ctrl, na.rm = TRUE),
+              pct_change = 100 * (mean - ctrl_mean) / ctrl_mean,
+              P          = tryCatch(t.test(value, ctrl)$p.value, error = function(e) NA_real_),
+              .groups = "drop")
+}
+
+ttest_res <- point_long %>%
+  group_by(Screen, trait) %>%
+  group_modify(~ welch_vs_ctrl(.x)) %>%
+  mutate(P_adj = p.adjust(P, method = "BH")) %>%   # across mutants within screen x trait
+  ungroup() %>%
+  mutate(stars = sig_stars(P))                      # change to P_adj to plot adjusted values
+
+write.csv(ttest_res, file.path(out_dir, "Mutant_traits_welch_ttests.csv"), row.names = FALSE)
+
+ttest_res %>% filter(P < 0.05) %>% arrange(trait, P)
+```
+
+```{r traits-plots, fig.width = 7, fig.height = 12}
+plot_traits <- function(traits) {
+  pd <- point_long %>%
+    filter(trait %in% traits) %>%
+    mutate(trait = factor(trait, levels = traits))
+
+  lab <- ttest_res %>%
+    filter(trait %in% traits, stars != "ns") %>%
+    mutate(trait = factor(trait, levels = traits)) %>%
+    left_join(pd %>% group_by(Screen, trait) %>%
+                summarise(top = max(value, na.rm = TRUE),
+                          rng = diff(range(value, na.rm = TRUE)), .groups = "drop"),
+              by = c("Screen", "trait")) %>%
+    mutate(y = top + 0.08 * rng)
+
+  ggplot(pd, aes(Gene, value, fill = Gene)) +
+    geom_boxplot(outlier.shape = NA, alpha = 0.8, colour = "grey20", linewidth = 0.3) +
+    geom_jitter(width = 0.15, size = 1, colour = "grey20") +
+    geom_text(data = lab, aes(Gene, y, label = stars), inherit.aes = FALSE, size = 3.5) +
+    facet_grid(trait ~ Screen, scales = "free", space = "free_x",
+               labeller = labeller(trait = as_labeller(point_traits))) +
+    scale_fill_manual(values = line_colors, guide = "none") +
+    scale_y_continuous(expand = expansion(mult = c(0.05, 0.15))) +
+    labs(x = NULL, y = NULL) +
+    theme_bw(base_size = 9) +
+    theme(axis.text.x = element_text(angle = 45, hjust = 1, face = "italic"),
+          strip.text.y = element_markdown(angle = 0),
+          strip.background = element_blank(),
+          panel.grid = element_blank())
+}
+
+p_derived <- plot_traits(c("phiCO2max", "phiJ", "phiG", "phiPSII.phiCO2", "Wi", "A.phiPS2"))
+p_200     <- plot_traits(c("A_200", "gsw_200", "PhiPS2_200", "ETR_200"))
+p_derived
+p_200
+
+ggsave(file.path(out_dir, "Mutant_derivedtraits_boxplots.pdf"), p_derived, width = 7, height = 9, device = cairo_pdf)
+ggsave(file.path(out_dir, "Mutant_200PPFD_boxplots.pdf"),       p_200,     width = 7, height = 6, device = cairo_pdf)
+```
+
+## 5. Session info
+
+```{r session}
+sessionInfo()
+```

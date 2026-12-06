@@ -1,0 +1,108 @@
+---
+title: "GRN inference"
+author: "Kithmee de Silva"
+date: "2023-08-22"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+knitr::opts_knit$set(root.dir = here::here())
+
+library(dplyr)
+library(tidyverse)
+library(GENIE3)
+library(data.table)
+library(BioNERO)
+
+```
+
+```{r}
+#expression file
+exp.counts <- read.csv("Data/JGI_RNAseqData/SorghumFieldExp2023-filtered-DESeqNormalizedCounts.csv", row.names = 1)
+
+#design file
+exp.design <- read.csv("Data/Experiment-design.csv", row.names = 1)
+exp.design[2:8] <- lapply(exp.design[2:8],factor)
+exp.design$SampleID <- rownames(exp.design)
+exp.design$Category <- as.factor(paste(exp.design$Row.position,exp.design$Canopy.position, sep = "_"))
+
+#TF annotation
+sbTFs <- read.csv("Data/Sbicolor.TFs.csv", header = T)
+
+#all TFs present among the median-filtered genes
+TFProbeIDs <- intersect(rownames(exp.counts),unique(sbTFs$GeneID))
+
+#BUILDING NETWORKS FOR DEGs
+DEGs <- read.csv("Manuscripts/02_sorghum_photosynthesisGRNs/FigureData/DESeq_allResCombined_padj0.05.csv") %>% filter(!is.na(Model))
+#add all TFs to the list
+sigGenes <- unique(c(DEGs$Gene,TFProbeIDs))
+
+#filtering genes 
+exp.counts <- exp.counts[rownames(exp.counts) %in% sigGenes,]
+
+```
+
+
+
+```{r}
+# File preparation for Inferelator (GRNBoost2)
+
+#expression values; must include row (genes) and column (conditions) names
+write.table(exp.counts, "Data/Inferelator/expression.tsv", sep = "\t", quote = F,row.names = T, col.names = T)
+
+## meta data file
+# In a gene expression dataset a condition is defined as an experimental assay or a replicate of an experiment.
+# The meta data file describes the conditions; must include column names; has five columns:
+# isTs: TRUE if the condition is part of a time-series, FALSE else.
+# is1stLast: "e" if the condition is not part of a time-series; "f" if first; "m" middle; "l" last. Thus "l" means a value at the last time point, "f" at the first time point, "m" all others.
+# prevCol: name of the preceding condition in time-series; NA if "e" or "f".
+# del.t: time in whatever the common unit (e.g. typically minutes for transcription factors) since prevCol; NA if "e" or "f".
+# condName: name of the condition.
+# (Note: No specific order needed for steady-state and time series data types within the meta_data file)
+metaDT <- data.frame(isTs = FALSE, is1stLast = "e", prevCol = "NA", del.t = "NA", condName = colnames(exp.counts))
+write.table(metaDT,"Data/Inferelator/meta_data.tsv", quote = T, row.names = F, col.names = T, sep = "\t")
+
+# regulators list
+# one TF (transcription factor) name on each line; these must be subset of the row names of the expression data
+# save it as a file "tf_names.tsv" with each TF on a separate line [TFs]
+# Note that each gene (TFs and others) must have the same name in all files (expression, gold_standard, etc.)
+write.table(TFProbeIDs,"Data/Inferelator/tf_names.tsv", quote = T, row.names = F, col.names = F)
+
+```
+
+```{r}
+#GENIE3 network
+set.seed(123) # For reproducibility of results
+weightMat <- GENIE3(as.matrix(exp.counts), regulators = TFProbeIDs, nTrees=10, nCores = 4, verbose=TRUE)
+linkList <- getLinkList(weightMat)
+linkList <- linkList[linkList$weight > 0,]
+names(linkList) = c("TF","Target","Weight")
+write.csv(linkList,"Results/TF-targetNetworks/DEGsGRNs/GENIE3_DEGgrn_12519degs1429TFs.csv", 
+          row.names = F, quote = F)
+
+
+#CLR network
+set.seed(123) # For reproducibility of results
+clr <- grn_infer(exp.counts, method = "clr", regulators = TFProbeIDs)
+head(clr)
+names(clr) = c("TF","Target","Weight")
+write.csv(clr,"Results/TF-TargetNetworks/DEGsGRNs/CLR_DEGgrn_11875degs_1428TFs.csv", 
+          row.names = F, quote = F)
+
+#ARACNE network
+set.seed(123) # For reproducibility of results
+aracne <- grn_infer(exp.counts, method = "aracne", regulators = TFProbeIDs)
+names(aracne) = c("TF","Target","Weight")
+write.csv(aracne,"Results/TF-TargetNetworks/DEGsGRNs/ARACNE_DEGgrn_11875degs_1428TFs.csv", 
+          row.names = F, quote = F)
+
+```
+
+```{r}
+sessionInfo()
+```
+
+
+
+

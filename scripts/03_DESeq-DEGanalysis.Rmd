@@ -1,0 +1,485 @@
+---
+title: "DESeq2 analysis: Light and Development"
+author: "Kithmee de Silva"
+date: "2026-02-26"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+knitr::opts_knit$set(root.dir = here::here())
+
+library(DESeq2)
+library(ggplot2)
+library(dplyr)
+library(data.table)
+library(RColorBrewer)
+library(rstatix)
+library(ggpubr)
+library(reshape2)
+library(tidyr)
+library(tibble)
+
+```
+
+```{r}
+#Expression data - raw counts
+exp.counts <- read.csv("Data/JGI_RNAseqData/SorghumFieldExp2023-rawCounts-filtered.csv", row.names = 1) 
+
+# Experimental design
+exp.design <- read.csv("Data/Experiment-design.csv", row.names = 1)
+exp.design[2:8] <- lapply(exp.design[2:8],factor)
+exp.design <- exp.design[rownames(exp.design) %in% colnames(exp.counts),]
+
+#rearrange columns for the rownames of count file and design to be in the same order
+exp.counts<-exp.counts[,rownames(exp.design)]
+
+#annotation files
+annotation <- read.delim("Data/GeneAnnotations/Sbicolor_454_v3.1.1.annotation_info.txt")
+sbTFs <- read.csv("Data/GeneAnnotations/Sbicolor.TFs.csv")
+
+```
+
+```{r}
+# used - Variance-stabilized expression data (vst).
+# transforms raw counts to normalize for differences in sequencing depth and variance — better for getting meaningful PCA of RNA-seq data.
+vsd <- vst(dds, blind = FALSE) # blind=F: Preserves experimental design 
+pcaData <- plotPCA(vsd, intgroup = c("Category","Accession"), returnData=TRUE, ntop = 500)
+
+percentVar <- round(100 * attr(pcaData, "percentVar"))
+pcaData %>%
+  ggplot(aes(x = PC1, y = PC2)) +
+  geom_point(size = 3.5, alpha = 0.8, color = "black",
+             aes(fill = Category, shape = Accession)) +
+  xlab(paste0("PC1: ", percentVar[1], "% variance")) +
+  ylab(paste0("PC2: ", percentVar[2], "% variance")) +
+  coord_fixed() +
+  scale_fill_brewer(palette = "Set1") + 
+  theme_bw() +
+  theme(axis.title = element_markdown(face = "bold"),
+        panel.border = element_rect(color = "black", fill = NA, linewidth = 1),
+        panel.grid.major = element_blank(), 
+        panel.grid.minor = element_blank(),
+        panel.background = element_blank())
+```
+
+```{r DEG analysis}
+# Genes differentially expressed between row and canopy positions
+exp.design$Category <- as.factor(paste(exp.design$Row.position,exp.design$Canopy.position, sep = "_")) 
+dds <- DESeqDataSetFromMatrix(countData = exp.counts,
+                              colData = exp.design,
+                              design = ~ Category + Accession + Block)
+dds <- DESeq(dds)
+resultsNames(dds)
+
+```
+
+
+```{r DEG analysis}
+# Light : Inner-bottom vs Border-bottom
+resLight <- as.data.frame(results(dds,contrast=c("Category","Inner_Bottom","Border_Bottom"), alpha = 0.05)) %>% tibble::rownames_to_column("Gene")
+names(resLight)[-(1:2)] <- paste0("L.",names(resLight))[-(1:2)]
+
+# Development : Border-bottom vs Border-Top
+resDevelopment <- as.data.frame(results(dds,contrast=c("Category","Border_Bottom","Border_Top"), alpha = 0.05)) %>% tibble::rownames_to_column("Gene")
+names(resDevelopment)[-(1:2)] <- paste0("D.",names(resDevelopment))[-(1:2)]
+
+# Light-x-Development : Inner-bottom vs Inner-Top
+resLxD <- as.data.frame(results(dds,contrast=c("Category","Inner_Bottom","Inner_Top"), alpha = 0.05)) %>% tibble::rownames_to_column("Gene")
+names(resLxD)[-(1:2)] <- paste0("LxD.",names(resLxD))[-(1:2)]
+
+# combining all DESeq results into one file
+combinedRes <- merge(resLight,merge(resDevelopment, resLxD, by = c("Gene","baseMean"), all = T), by = c("Gene","baseMean"), all = T)
+
+```
+
+
+```{r DEG analysis}
+# assigning models based on p-adjusted values
+# set adjusted p-value cutoff   
+pval.thresh <- 0.05
+# select rows in which the full model has a significantly better fit than all three-factor reduced models  
+sig.mat <- data.frame(
+  L   = !is.na(combinedRes$L.padj)   & combinedRes$L.padj   < pval.thresh,
+  D   = !is.na(combinedRes$D.padj)   & combinedRes$D.padj   < pval.thresh,
+  LxD   = !is.na(combinedRes$LxD.padj)   & combinedRes$LxD.padj   < pval.thresh)
+
+# to get the model included in the summary
+combinedRes$Modeldesc <- apply(sig.mat, 1, function(x) {
+  if (!any(x)) NA_character_
+  else paste(names(x)[x], collapse = "+")
+})  %>% as.character()
+combinedRes$Model <- combinedRes$Modeldesc
+combinedRes$Model[grep("\\+",combinedRes$Modeldesc)] <- "LxD"
+
+table(combinedRes$Model)
+table(combinedRes$Modeldesc)
+
+write.csv(combinedRes,"Manuscripts/02_sorghum_photosynthesisGRNs/FigureData/DESeq_allResCombined_padj0.05.csv",row.names = F, quote = F)
+```
+
+```{r}
+library(ComplexHeatmap)
+
+DEG.list <- list(L = combinedRes$Gene[which(combinedRes$L.padj < pval.thresh)],
+                 D = combinedRes$Gene[which(combinedRes$D.padj < pval.thresh)],
+                 LxD = combinedRes$Gene[which(combinedRes$LxD.padj < pval.thresh)])
+
+lengths(DEG.list) %>% as.data.frame() %>% tibble::rownames_to_column("Group") -> totalGenes
+names(totalGenes)[2] <- "DEG count"
+
+totalGenes %>%  
+ggplot(aes(x=Group, y = `DEG count`, fill = Group)) +
+  geom_col(color = "black") +
+  geom_text(aes(x = Group, y = `DEG count`+ 400, label = `DEG count`)) +
+  scale_fill_manual(values = c(`Development`="#D95F02",`Light`="#E6Af24",`LxD`="#66A61E")) +
+  theme_classic() +
+  xlab("") +
+  theme(legend.position = "none",
+        axis.text.x = element_text(size = 12, face = "bold", angle = 45, hjust = 1))
+
+# visualizing the overlap of DEGs
+Genemat <- ComplexHeatmap::make_comb_mat(DEG.list)
+ss = ComplexHeatmap::set_size(Genemat)
+cs = ComplexHeatmap::comb_size(Genemat)
+ComplexHeatmap::UpSet(Genemat, pt_size = unit(3, "mm"), lwd = 3, 
+                      row_names_gp = gpar(fontsize = 10),
+                      comb_order = order(ComplexHeatmap::comb_degree(Genemat), cs),
+                      top_annotation = ComplexHeatmap::upset_top_annotation(Genemat, add_numbers = TRUE,
+                                        axis_param = list(gp = gpar(fontsize = 10)),show_annotation_name = F),
+                      left_annotation = upset_left_annotation(Genemat, gp = gpar(fill = "grey30"), add_numbers = T,
+                                                              axis_param = list(gp = gpar(fontsize = 10)), 
+                                                              show_annotation_name = F))
+
+# running GO enrichment on the DEGs
+source("Scripts/topGOenrichment_Sbicolor.R")
+source("Scripts/cluserProfiler_KEGG_Sbicolor.R")
+
+# topGO enrichment
+GOresults <- data.frame()
+backgroundGenes <- rownames(exp.counts)
+for (index in seq_along(DEG.list)) {
+  setRes <- topGoBPAnalysis(DEG.list[[index]],backgroundGenes)
+  if (nrow(setRes[which(setRes$p.adj<=0.05),]) < 10){
+    setRes <- setRes[1:10,] } 
+  else{
+    setRes <- setRes[which(setRes$p.adj<=0.05),] }
+  setRes$Group <- names(DEG.list)[index]
+  GOresults <- rbind.data.frame(GOresults, setRes)
+}
+
+library(ggwordcloud)
+GOresultsfilt <- GOresults
+GOresultsfilt$Term[GOresults$p.adj < 0.05] <- paste(GOresults$Term[GOresults$p.adj < 0.05],"*")
+GOresultsfilt$p.adj[GOresultsfilt$p.adj == 0] <- 1e-10
+
+# Compute size as -log10(p.adj)
+GOresultsfilt$logp <- -log10(GOresultsfilt$p.adj)
+
+# Create word cloud
+GOresultsfilt %>%
+  #filter(p.adj < 0.05) %>%
+  ggplot(aes(label = Term, color = logp)) +
+  facet_wrap(~Group, ncol = 1) +
+  geom_text_wordcloud_area(show.legend = T) +
+  scale_size(range = c(10, 15)) +
+  theme_classic()
+
+
+
+```
+```{r}
+# separate out the genes in the overlaps
+all_overlap_genes <- lapply(ComplexHeatmap::comb_name(Genemat), function(nm) {
+  ComplexHeatmap::extract_comb(Genemat, nm)})
+ComplexHeatmap::set_name(Genemat) -> sets
+# set up abbreviations for the long set names
+decode <- function(code, sets) {
+  bits <- strsplit(code, "")[[1]]
+  paste(sets[bits == "1"], collapse = "+")}
+names(all_overlap_genes) <- lapply(ComplexHeatmap::comb_name(Genemat), decode, sets = sets)
+
+# topGO enrichment
+GOresults.overlaps <- data.frame()
+KEGGresults.overlaps <- data.frame()
+backgroundGenes <- combinedRes$Gene
+for (index in seq_along(all_overlap_genes)) {
+  # run topGO
+  setRes <- topGoBPAnalysis(all_overlap_genes[[index]],backgroundGenes)
+  if (nrow(setRes[which(setRes$p.adj<=0.05),]) < 5){
+    setRes <- setRes[1:5,] } 
+  else{
+    setRes <- setRes[which(setRes$p.adj<=0.05),] }
+  setRes$Group <- names(all_overlap_genes)[index]
+  GOresults.overlaps <- rbind.data.frame(GOresults.overlaps, setRes)
+  
+   # run KEGG
+  keggRes <- keggPathwayAnalysis(all_overlap_genes[[index]],backgroundGenes)
+  if (nrow(keggRes[which(keggRes$p.adj<=0.05),]) < 5){
+    keggRes <- keggRes[1:5,] } 
+  else{
+    keggRes <- keggRes[which(keggRes$p.adj<=0.05),] }
+  keggRes$Group <- names(all_overlap_genes)[index]
+  KEGGresults.overlaps <- rbind.data.frame(KEGGresults.overlaps, keggRes)
+}
+
+GOresults.overlaps$Group <- factor(GOresults.overlaps$Group,
+                                   levels = c("Light+Development+LxD","Development+LxD","Light+Development","Light+LxD",
+                                              "Development","LxD","Light") )
+KEGGresults.overlaps$Group <- factor(KEGGresults.overlaps$Group,
+                                   levels = c("Light+Development+LxD","Development+LxD","Light+Development","Light+LxD",
+                                              "Development","LxD","Light") )
+
+write.csv(GOresults.overlaps,"Manuscripts/02_sorghum_photosynthesisGRNs/FigureData/topGO_DEGs_upsetgroups.csv", row.names = F)
+write.csv(KEGGresults.overlaps,"Manuscripts/02_sorghum_photosynthesisGRNs/FigureData/KEGG_DEGs_upsetgroups.csv", row.names = F)
+```
+
+
+```{r}
+library(GO.db)
+library(igraph)
+
+# ── 1. extract tree order from GO.db ─────────────────────────────────────────
+get_go_tree_order <- function(go_ids) {
+  
+  # get ancestor relationships for all terms
+  ancestors <- AnnotationDbi::as.list(GOBPANCESTOR)
+  
+  # build a parent-child edge table restricted to your GO terms
+  edges <- lapply(go_ids, function(term) {
+    parents <- ancestors[[term]]
+    parents <- parents[parents %in% go_ids]  # only keep parents in your set
+    if (length(parents) == 0) return(NULL)
+    data.frame(parent = parents, child = term)
+  })
+  edges <- do.call(rbind, edges)
+  
+  if (is.null(edges) || nrow(edges) == 0) {
+    # no relationships between terms - fall back to depth-based order
+    depths <- sapply(go_ids, function(id) {
+      anc <- ancestors[[id]]
+      length(anc[!is.na(anc)])
+    })
+    return(go_ids[order(depths, decreasing = TRUE)])
+  }
+  
+  # topological sort preserves tree structure
+  g <- igraph::graph_from_data_frame(edges, directed = TRUE)
+  ordered <- igraph::topo_sort(g, mode = "in")
+  ordered_ids <- names(ordered)
+  
+  # append any GO IDs not connected to others
+  remaining <- setdiff(go_ids, ordered_ids)
+  c(ordered_ids, remaining)
+}
+
+# ── 2. get depth of each term (for indentation/visual grouping) ───────────────
+get_go_depth <- function(go_ids) {
+  ancestors <- AnnotationDbi::as.list(GOBPANCESTOR)
+  sapply(go_ids, function(id) {
+    anc <- ancestors[[id]]
+    length(anc[!is.na(anc) & anc != "all"])
+  })
+}
+
+# ── 3. apply to your plot data ────────────────────────────────────────────────
+plot_data <- GOresults.overlaps #%>%  filter(p.adj < 0.5)
+
+# get tree-ordered levels
+go_ids      <- unique(plot_data$GO.ID)   # adjust column name if needed
+tree_order  <- get_go_tree_order(go_ids)
+go_depths   <- get_go_depth(go_ids)
+
+# build term label with depth-based indentation
+term_meta <- data.frame(
+  GO.ID = go_ids,
+  depth = go_depths) %>%
+  mutate(indent = strrep("  ", pmax(depth - min(depth), 0)))
+
+plot_data <- plot_data %>%
+  left_join(term_meta, by = "GO.ID") %>%
+  mutate(
+    Term_indented = paste0(indent, Term),
+    # factor ordered by tree topology
+    Term_indented = factor(Term_indented,
+                           levels = unique(Term_indented[match(tree_order, GO.ID)])))
+
+# ── 4. plot ───────────────────────────────────────────────────────────────────
+plot_data %>% 
+  mutate(Genepercent = (Significant/Annotated)*100,
+         stars = ifelse(p.adj.weight < 0.05, "*", ""),
+         sig = p.adj.weight < 0.05) %>%
+  ggplot(aes(x = Group, y = Term_indented, color = p.adj.weight, size = Genepercent)) +
+  geom_point(alpha = 0.8) +
+  geom_text(aes(label = stars), color = "white", size = 3,fontface = "bold") +
+  scale_x_discrete(drop = FALSE) +
+  scale_color_gradient(high = "grey95", low = "skyblue4") +
+  labs(x = "", y = "") +
+  theme_classic(base_size = 10) +
+  theme(
+    axis.line         = element_blank(),
+    axis.ticks.y      = element_blank(),
+    panel.grid.major.y = element_line(color = "grey95"),
+    panel.border      = element_rect(colour = "grey10", fill = NA, linewidth = 1),
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    legend.position   = "right",
+    legend.key.height = unit(0.5, "cm")) -> goplot_indent
+
+ggsave("Manuscripts/02_sorghum_photosynthesisGRNs/Figures/DEGs_Traitgenes/DEGs_topgoplot_termsarranged.pdf", goplot_indent, width = 6, height = 4)
+
+```
+
+```{r}
+library(GeneOverlap)
+
+trait.data <- read.csv("Results/FINAL/GeneTraitCorrelation-PearsonCorrelationp-adjustedvalues_filteredDEGs.csv", row.names = 1)
+# rows should be trait and genes as columns!
+if(nrow(trait.data) > 1000){
+  trait.data <- t(trait.data) %>% as.data.frame()
+}
+rownames(trait.data) <- gsub(".cor","",rownames(trait.data))
+# after removing highly correlated traits
+traitcor <- trait.data[c("phiCO2max", "A.gsw", "A.PhiS2", "phiJ","phiG",
+                          "phiPS2.phiCO2_slope", "PhiPS2_50","PhiPS2_200",
+                          "PhiCO2_50", "PhiCO2_200",
+                          "gsw_50", "gsw_200"),]
+
+#get genes for each trait at 0.01 p-value cutoff
+pval <- 0.001
+lapply(rownames(traitcor), function(x){
+  traitcor[x,][which(abs(traitcor[x,]) < pval)] %>% 
+    names}) -> trait.genes
+names(trait.genes) <- rownames(traitcor)
+
+# combine light levels
+trait.genes[["PhiPS2"]] <- union(trait.genes[["PhiPS2_50"]], trait.genes[["PhiPS2_200"]])
+trait.genes[["phiCO2"]] <- union(trait.genes[["PhiCO2_50"]], trait.genes[["PhiCO2_200"]])
+trait.genes[["gsw"]] <- union(trait.genes[["gsw_50"]], trait.genes[["gsw_200"]])
+trait.genes <- trait.genes[!names(trait.genes) %in% c("PhiPS2_50", "PhiPS2_200","PhiCO2_50", "PhiCO2_200","gsw_50", "gsw_200")]
+
+backgroundGenes <- colnames(trait.data)
+gom.obj<-newGOM(all_overlap_genes,
+                trait.genes, 
+                + length(backgroundGenes)) 
+# p-values 
+pval <- as_tibble(getMatrix(gom.obj, "pval"), rownames = "Trait") %>%
+  pivot_longer(-Trait, names_to = "DEG", values_to = "pval")
+# odds ratio - enrichment
+oddsratio <- as_tibble(getMatrix(gom.obj, "odds.ratio"), rownames = "Trait") %>%
+  pivot_longer(-Trait, names_to = "DEG", values_to = "oddsratio")
+#gene overlap intersection
+intersect <- as_tibble(getMatrix(gom.obj, "intersection"), rownames = "Trait") %>%
+  pivot_longer(-Trait, names_to = "DEG", values_to = "intersect")
+
+combinedDT <- merge(intersect, merge(pval, oddsratio, by = c("Trait","DEG"), all = T), by = c("Trait","DEG"), all = T)
+combinedDT$padj <- p.adjust(combinedDT$pval, method = "BH")
+combinedDT$padj[combinedDT$padj == 0] <- 1e-100
+
+combinedDT <- combinedDT %>%
+  mutate(significance = case_when(
+    `pval` < 0.01 ~ "*",  # p < 0.001 gets ***
+    #`pval` < 0.001  ~ "**",   # p < 0.01 gets **
+    #`pval` < 0.005  ~ "*",
+    TRUE ~ ""))
+
+combinedDT$Trait <- factor(combinedDT$Trait,
+                                   levels = c("Light+Development+LxD","Development+LxD","Light+Development","Light+LxD",
+                                              "Development","LxD","Light") )
+combinedDT$DEG <- factor(combinedDT$DEG,
+                                   levels = rev(c("phiCO2max", "A.gsw", "A.PhiS2", "phiJ","phiG",
+                          "phiPS2.phiCO2_slope", "PhiPS2","phiCO2", "gsw")))
+combinedDT %>%
+  mutate(logP = -log10(padj),
+         sig = padj < 0.01,
+         label = paste0(intersect, significance)) %>%
+  ggplot(aes(x=Trait, y=DEG)) +
+  geom_point(aes(size = intersect, color = logP), alpha = 0.9) +
+  geom_text(aes(label = label), size = 2.5, color = "grey10",fontface = "bold") + 
+  scale_color_gradient(low = "grey90", high = "#556b2f") +
+  scale_size_continuous(range = c(2,7)) +
+  scale_y_discrete(position = "right") +
+  theme_classic() +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1),
+        axis.title = element_blank(),
+        panel.grid.major = element_blank()) -> plotdegtrait
+
+ggsave("Manuscripts/02_sorghum_photosynthesisGRNs/Figures/DEGs_traitgeneoverlap_plot.pdf",plotdegtrait, width = 4, height = 4.2)
+
+# trait gene count plot
+lengths(trait.genes) %>%
+  as.data.frame() %>%
+  tibble::rownames_to_column(var="Trait") %>%
+  filter(!Trait %in% c("A_50","A_200")) -> countDT
+names(countDT)[2] <- "Count"
+countDT$Trait <- factor(countDT$Trait,
+                        levels = rev(c("phiCO2max", "A.gsw", "A.PhiS2", "phiJ","phiG",
+                          "phiPS2.phiCO2_slope", "PhiPS2","phiCO2", "gsw")) )
+
+countDT %>%
+ggplot(aes(y = rev(Trait), x = Count)) +
+  geom_col(col = "white",fill = "grey20", width = 0.7, alpha = 0.9) +
+  geom_text(aes(x = Count, y = rev(Trait), label = Count), size = 3, hjust = 0.5, vjust = -1,
+            color = "black",angle = 90) +
+  labs(x="", y="") +
+  scale_x_reverse(expand = c(0, 300)) +
+  theme_void() +
+  theme(axis.text = element_blank(),
+        axis.ticks = element_blank(),
+        strip.background = element_blank(),
+        strip.text = element_text(face = "bold"),
+        panel.grid.minor = element_blank(),
+        panel.grid.major = element_blank()) -> trait.count
+ggsave("Manuscripts/02_sorghum_photosynthesisGRNs/Figures/DEGs_Traitgenes/traitgenecount_plot_0.001.pdf",trait.count, width = 2.4, height = 3.5)
+
+library(patchwork)
+(trait.count | plotdegtrait) +
+  plot_layout(widths = c(1, 2)) -> combined
+ggsave("Manuscripts/02_sorghum_photosynthesisGRNs/Figures/DEGs_Traitgenes/traitgenecount+heatmap_plot_0.001.pdf",combined, width = 5, height = 4)
+```
+
+```{r}
+meanExpDT <- read.csv("Data/JGI_RNAseqData/SorghumFieldExp2023-filtered-DESeqNormalizedCounts-AccessionGroupedMeans.csv", row.names = 1, header = T)
+#experimental design
+exp.design <- read.csv("Data/Experiment-design.csv", row.names = 1)
+exp.design[2:8] <- lapply(exp.design[2:8],factor)
+exp.design$SampleID <- rownames(exp.design)
+exp.design$Category <- as.factor(paste(exp.design$Row.position,exp.design$Canopy.position, sep = "_"))
+
+group.annot <- unique(exp.design[,c(2:3,12)])
+rownames(group.annot) <- group.annot$Group
+
+# color annotation for heatmaps
+ann_colors = list(
+  Accession.type = c(`Erectophile`="darkolivegreen3",`Planophile`="deepskyblue4"),
+  Accession = c(`Bassi Kaba`="#aab597",`Keninke`="#556b2f", `Nieniko_Dagafara`="#2b3618", 
+                               `IS_11077`="skyblue3",`PRE_0159`="deepskyblue4"),
+  Category = c(`Border_Bottom`="#D95F02",`Border_Top`="#E6Af24",`Inner_Bottom`="#66A61E",`Inner_Top`="yellowgreen"))
+
+                   
+meanExpDT[all_overlap_genes$`Light+Development+LxD`,] -> plotmatrix
+plotmatrix <- plotmatrix[rowSums(plotmatrix) > 10,] %>% as.matrix()
+plotmatrix %>%
+  pheatmap::pheatmap(scale = "row", cluster_cols = T, cluster_rows = T,
+           annotation_col = group.annot[-1],
+           annotation_colors = ann_colors,
+           #color = colorRampPalette(brewer.pal(n = 11, name ="PRGn"))(31),
+           color = colorRampPalette(c("steelblue", "white", "mediumpurple4"))(50),
+           #breaks = seq(-3, 3, 0.2),
+           cutree_rows = 2,
+           show_colnames = F, show_rownames = F,
+           main = "L-D-LxD overlap genes", 
+           use_raster = FALSE) -> heatmap
+
+data.frame(cluster=cutree(heatmap$tree_row, k = 2)) -> clusters
+clusters <- split(rownames(clusters),clusters$cluster)
+
+cluster1go <- topGoBPAnalysis(clusters$`1`,backgroundGenes)
+cluster2go <- topGoBPAnalysis(clusters$`2`,backgroundGenes)
+
+
+```
+
+```{r}
+sessionInfo()
+```
+

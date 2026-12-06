@@ -1,0 +1,497 @@
+---
+title: "Using DAPseq to validate grn tfs"
+author: "Kithmee de Silva"
+date: "2026-09-10"
+output: html_document
+---
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+knitr::opts_knit$set(root.dir = here::here())
+
+```
+
+## 0. Load libraries and set file paths
+```{r, echo=T}
+library(ggplot2)
+library(readr)
+library(dplyr)
+library(tidyr)
+library(plotly)
+library(data.table)
+library(stringr)
+library(tibble)
+library(scales)
+library(ComplexHeatmap)
+library(purrr)
+library(dynamicTreeCut)
+library(igraph)
+library(purrr)
+library(WGCNA)
+library(ggrepel)
+library(ggtext)
+```
+```{r}
+# GRN 
+GRNdt <- read.csv("Results/TF-TargetNetworks/ConsensusGRNs/DEGgrn_consensus_groupedmethod_ATACfiltered.csv")
+TFedges <- split(GRNdt$Target, GRNdt$TF)
+# DEGs from field experiment
+expDEGs <- read.csv("Manuscripts/02_sorghum_photosynthesisGRNs/FigureData/DESeq_allResCombined_padj0.05.csv") %>% filter(! is.na(Model))
+
+# load DAP-seq data
+load("Manuscripts/02_sorghum_photosynthesisGRNs/DAPseq/DAPfilterededges.RData")
+# filter for GRN genes
+dapDT.peaks1.promoter.filtered <- lapply(dapDT.peaks1.promoter.filtered, intersect, y = expDEGs$Gene)
+dapDT.peaks1.promoter.filtered.signal <- lapply(dapDT.peaks1.promoter.filtered.signal, intersect, y = expDEGs$Gene)
+dapinfo <- read.delim("Data/DAP-seq/Run2/TFids.tsv")
+
+#tf list
+sbTFs  <- read.csv("Data/GeneAnnotations/Sbicolor.TFs.csv")
+
+# trait subnetworks
+load("Manuscripts/02_sorghum_photosynthesisGRNs/Traitsubnetworks_padj0.001_geneList.RData")
+
+# annotation
+annotation <- read.csv("Data/GeneAnnotations/annotation.csv")
+
+# topGO and KEGG enrichment
+source("Scripts/topGOenrichment_Sbicolor.R")
+source("Scripts/cluserProfiler_KEGG_Sbicolor.R")
+
+```
+
+```{r}
+#hypergeometric test
+TFedges <- split(GRNdt$Target, GRNdt$TF)
+
+universe <- union(unique(unlist(TFedges)),
+  unique(unlist(dapDT.peaks1.promoter)))
+N <- length(universe)
+
+testoutput <- data.frame()
+for (gene in names(dapDT.peaks1.promoter.filtered.signal)) {
+  daptargets <- dapDT.peaks1.promoter.filtered.signal[[gene]]
+  grntargets <- TFedges[[gene]]
+  
+   m <- length(intersect(grntargets, universe))          # TF's targets in full network
+   n <- N - m              # all other edges
+   k <- length(intersect(daptargets, universe))       # size of dap targets
+   x <- intersect(daptargets, grntargets) %>% length()  # GRN targets in DAP targets
+
+   if (m > 0 && k > 0) {
+        pval <- phyper(x - 1, m, n, k, lower.tail = FALSE)
+     } else {
+        pval <- NA
+     }
+   expected <- m * k / length(universe)
+   fold_enrichment <- x / expected
+   testoutput <- rbind(testoutput,
+                           c(gene, m, k, x, pval, expected, fold_enrichment))
+}
+
+names(testoutput) <- c("Gene","GRN targets","DAP targets","Intersect","pvalue","expected","foldenrichment")
+testoutput$fdr_values <- p.adjust(testoutput$pvalue, method = "fdr")
+testoutput$Genename <- dapinfo$genename[match(testoutput$Gene, dapinfo$geneid)]
+testoutput$TFfamily <- dapinfo$Tffamily[match(testoutput$Gene, dapinfo$geneid)]
+write.csv(testoutput, "Manuscripts/02_sorghum_photosynthesisGRNs/DAPseq/HypergeomtericTest_DAPseqATACfiltered_GRN_overlap_allDAPunfilteredGRNbackground.csv", row.names = F)
+
+rownames(testoutput) <- testoutput$Gene
+venn_df <- lapply(names(dapDT.peaks1.promoter.filtered.signal), function(tf) {
+  grn <- unique(TFedges[[tf]])
+  dap <- unique(dapDT.peaks1.promoter.filtered.signal[[tf]])
+  
+  tibble(
+    TF = tf,
+    GRN = list(grn),
+    DAP = list(dap),
+    overlap = length(intersect(grn, dap)),
+    GRN_n = length(grn),
+    DAP_n = length(dap),
+    FDR = testoutput$fdr_values[testoutput$Gene == tf]
+  )
+}) %>% bind_rows()
+venn_df$TF <- dapinfo$genename[match(venn_df$TF, dapinfo$geneid)]
+plot_df <- venn_df %>%
+  mutate(
+    GRN_only = GRN_n - overlap,
+    DAP_only = DAP_n - overlap
+  ) %>%
+  pivot_longer(
+    cols = c(GRN_only, overlap, DAP_only),
+    names_to = "category",
+    values_to = "n"
+  )
+
+plot_df2 <- plot_df %>%
+  group_by(TF) %>%
+  mutate(
+    overlap = n[category == "overlap"],
+    GRN_only = n[category == "GRN_only"],
+    DAP_only = n[category == "DAP_only"],
+    xmin = case_when(
+      category == "GRN_only" ~ -(overlap / 2 + GRN_only),
+      category == "overlap"  ~ -overlap / 2,
+      category == "DAP_only" ~ overlap / 2
+    ),
+    xmax = case_when(
+      category == "GRN_only" ~ -overlap / 2,
+      category == "overlap"  ~ overlap / 2,
+      category == "DAP_only" ~ overlap / 2 + DAP_only
+    )
+  ) %>%
+  ungroup()
+
+fdr_df <- venn_df %>%
+  mutate(
+    DAP_only = DAP_n - overlap,
+    GRN_only = GRN_n - overlap
+  )
+
+universe <- union(unique(unlist(TFedges)),
+  unique(unlist(dapDT.peaks1.promoter)))
+N <- length(universe)
+tfs <- names(dapDT.peaks1.promoter.filtered)
+
+venn_plots <- lapply(tfs, function(tf) {
+  
+  tfname <- dapinfo$genename[dapinfo$geneid == tf]
+  daptargets <- dapDT.peaks1.promoter.filtered.signal[[tf]]
+  grntargets <- TFedges[[tf]]
+  
+  #hypergeomteric test
+   m <- length(intersect(grntargets, universe))          # TF's targets in full network
+   n <- N - m              # all other edges
+   k <- length(intersect(daptargets, universe))       # size of dap targets
+   x <- intersect(daptargets, grntargets) %>% length()  # GRN targets in DAP targets
+
+   if (m > 0 && k > 0) {
+        pval <- phyper(x - 1, m, n, k, lower.tail = FALSE)
+     } else {
+        pval <- NA
+     }
+  pval <- p.adjust(pval, method = "BH") %>% format.pval(digits = 2, eps = 1e-3)
+   
+  p <-ggvenn::ggvenn(
+    list(
+      DAP = daptargets,
+      GRN  = grntargets),
+    show_percentage = FALSE, fill_alpha = 0.4,set_name_size = 3,auto_scale = T,
+    show_counts = T, stroke_color = "white", fill_color = c("mediumpurple","steelblue2")) +
+    ggtitle(tfname,subtitle = paste0("(FDR: ",pval,")")) + theme(title = element_text(size = 9))
+  p
+})
+names(venn_plots) <- tfs
+
+patchwork::wrap_plots(venn_plots, ncol = 3)
+
+```
+
+```{r}
+# Six TFs that have passed quality check
+# EREB109:"Sobic.006G240500"  NAC93:"Sobic.007G071000" GATA6:"Sobic.003G157300" bHLH102: Sobic.007G033800; MYB103: Sobic.009G083800; GLK14 Sobic.003G353700
+tfs <- c("Sobic.007G071000","Sobic.006G240500","Sobic.003G157300","Sobic.007G033800","Sobic.009G083800","Sobic.003G353700")
+
+traits <- c("Sobic.007G033800"="phiG",
+            "Sobic.006G240500"="A.PhiS2",
+            "Sobic.007G071000"="A.gsw",
+            "Sobic.003G353700"="phiJ")
+
+get_top_go <- function(go, flag, n = 10) {
+  go %>%  slice_head(n = n) %>%
+    mutate(Source = flag) }
+
+backgroundGenes <- c(GRNdt$Target,unlist(dapDT.peaks1.promoter.filtered.signal[tfs]), expDEGs$Gene) %>% unique()
+
+for (gene in tfs) {
+  tfname <- dapinfo$genename[match(gene, dapinfo$geneid)]
+  traittoplot <- traits[gene]
+  # get edges/targets from each method
+  grn_edges <- GRNdt %>%
+    filter(TF %in% gene) %>%
+    filter(Target %in% trait.genes[[traittoplot]]) %>%
+    transmute(TF, Target, Source = "GRN")
+  dap_edges <- map_dfr(gene, function(tf){
+    tibble( TF = tf, Target = dapDT.peaks1.promoter.filtered.signal[[tf]], Source = "DAP")})
+  # combine all edges!
+  all_edges <- bind_rows(grn_edges,  dap_edges)
+  # add deg model from field
+  all_edges$expDEGmodel <- expDEGs$Model[match(all_edges$Target,expDEGs$Gene)]
+  
+  # running topgo
+  go.dap.all <- topGoBPAnalysis(dap_edges$Target,backgroundGenes)
+  go.grn.all <- topGoBPAnalysis(grn_edges$Target, backgroundGenes)
+  go.common <- topGoBPAnalysis(intersect(grn_edges$Target, dap_edges$Target), backgroundGenes)
+  
+  combinedres <- bind_rows(get_top_go(go.common, "Shared"),
+                           get_top_go(go.grn.all, "GRN"),
+                           get_top_go(go.dap.all, "DAP"))
+  combinedres$TF <- tfname
+  write.csv(combinedres,paste0("Manuscripts/02_sorghum_photosynthesisGRNs/Figures/DAPseq/Subnetworkoverlaps/GRNdap_overlapgenes_",tfname,"_",traittoplot,"_topGO.csv"), row.names = F)
+  
+  genes <- annotation[annotation$Gene %in% intersect(grn_edges$Target, dap_edges$Target),]
+  # add deg model from field
+  genes$expDEGmodel <- expDEGs$Model[match(genes$Gene,expDEGs$Gene)]
+  genes$log2fc <- expDEGs$L.log2FoldChange[match(genes$Gene,expDEGs$Gene)]
+  genes$log2fcLD <- expDEGs$LxD.log2FoldChange[match(genes$Gene,expDEGs$Gene)]
+  
+  write.csv(genes,paste0("Manuscripts/02_sorghum_photosynthesisGRNs/Figures/DAPseq/Subnetworkoverlaps/GRNdap_overlapgenes_",tfname,"_",traittoplot,"_genes.csv"), row.names = F)
+}
+```
+
+```{r}
+topGOdata <- read.csv("Manuscripts/02_sorghum_photosynthesisGRNs/DAPseq/07_Motifscan_grntfs/DAPpeaksGR
+                      Ncombined_topGO.csv")
+dapinfo <- read.delim("Data/DAP-seq/Run2/TFids.tsv")
+topGOdata$Genename <- dapinfo$genename[match(topGOdata$TF, dapinfo$geneid)]
+
+# getting the tree structured GO plot
+library(GO.db)
+library(igraph)
+
+# ── 1. extract tree order from GO.db ─────────────────────────────────────────
+get_go_tree_order <- function(go_ids) {
+  
+  # get ancestor relationships for all terms
+  ancestors <- AnnotationDbi::as.list(GOBPANCESTOR)
+  
+  # build a parent-child edge table restricted to your GO terms
+  edges <- lapply(go_ids, function(term) {
+    parents <- ancestors[[term]]
+    parents <- parents[parents %in% go_ids]  # only keep parents in your set
+    if (length(parents) == 0) return(NULL)
+    data.frame(parent = parents, child = term)
+  })
+  edges <- do.call(rbind, edges)
+  
+  if (is.null(edges) || nrow(edges) == 0) {
+    # no relationships between terms - fall back to depth-based order
+    depths <- sapply(go_ids, function(id) {
+      anc <- ancestors[[id]]
+      length(anc[!is.na(anc)])
+    })
+    return(go_ids[order(depths, decreasing = TRUE)])
+  }
+  
+  # topological sort preserves tree structure
+  g <- igraph::graph_from_data_frame(edges, directed = TRUE)
+  ordered <- igraph::topo_sort(g, mode = "in")
+  ordered_ids <- names(ordered)
+  
+  # append any GO IDs not connected to others
+  remaining <- setdiff(go_ids, ordered_ids)
+  c(ordered_ids, remaining)
+}
+
+# ── 2. get depth of each term (for indentation/visual grouping) ───────────────
+get_go_depth <- function(go_ids) {
+  ancestors <- AnnotationDbi::as.list(GOBPANCESTOR)
+  sapply(go_ids, function(id) {
+    anc <- ancestors[[id]]
+    length(anc[!is.na(anc) & anc != "all"])
+  })
+}
+
+# ── 3. apply to your plot data ────────────────────────────────────────────────
+# for all tfs
+plot_data <- topGOdata %>%  
+  filter(Source %in% c("DAP only", "GRN only", "shared")) #%>% filter(p.adj < 0.8)
+
+# for the two tfs on the paper
+plot_data <- topGOdata %>%  
+  filter(Genename %in% c("SbbHLH102","SbEREB109","SbMYB103")) %>%
+  filter(Source %in% c("DAP only", "GRN only", "shared"))# %>% 
+  #filter(p.adj < 1)
+
+# get tree-ordered levels
+go_ids      <- unique(plot_data$GO.ID)   # adjust column name if needed
+tree_order  <- get_go_tree_order(go_ids)
+go_depths   <- get_go_depth(go_ids)
+
+# build term label with depth-based indentation
+term_meta <- data.frame(
+  GO.ID = go_ids,
+  depth = go_depths) %>%
+  mutate(indent = strrep("  ", pmax(depth - min(depth), 0)))
+
+plot_data <- plot_data %>%
+  left_join(term_meta, by = "GO.ID") %>%
+  mutate(
+    Term_indented = paste0(indent, Term),
+    # factor ordered by tree topology
+    Term_indented = factor(Term_indented,
+                           levels = unique(Term_indented[match(tree_order, GO.ID)])))
+
+# ── 4. plot ───────────────────────────────────────────────────────────────────
+plot_data %>% 
+  filter(depth < 7 | p.adj < 0.05) %>%  # important to reduce the number of terms but keep sig ones!
+  mutate(Genepercent = (Significant/Annotated)*100,
+         stars = ifelse(p.adj < 0.05, "*", ""),
+         sig = p.adj < 0.05) %>%
+  ggplot(aes(x = Source, y = Term_indented, fill = p.adj, size = Genepercent)) +
+  geom_point(shape = 21, color = "black", alpha = 0.9, stroke = 0.4) +
+  geom_text(aes(label = stars), color = "white", size = 3,fontface = "bold") +
+  facet_wrap(~Genename, nrow = 1) +
+  scale_x_discrete(drop = FALSE) +
+  scale_fill_gradient(high = "grey95", low = "skyblue4") +
+  labs(x = "", y = "") +
+  theme_classic(base_size = 10) +
+  theme(
+    axis.line         = element_blank(),
+    axis.ticks.y      = element_blank(),
+    panel.grid.major.y = element_line(color = "grey95"),
+    panel.border      = element_rect(colour = "grey10", fill = NA, linewidth = 1),
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    legend.position   = "right",
+    legend.key.height = unit(0.5, "cm")) -> goplot_indent
+
+ggsave("Manuscripts/02_sorghum_photosynthesisGRNs/Figures/DAPseq/6daptfs_topgoplot_termsarranged_reduced.pdf", goplot_indent, width = 7, height = 7)
+
+```
+
+```{r}
+#  ereb109 plot
+ereb <- read.csv("Manuscripts/02_sorghum_photosynthesisGRNs/DAPseq/07_Motifscan_grntfs/DAPGRNoverlaptargets_EREB109_groups.csv")
+
+plotdf <- ereb %>% filter(Gene %in% trait.genes$A.PhiS2)
+table(plotdf$FUNCTIONAL_GROUP)
+plotdf$category[plotdf$category == ""] <- "NA" 
+plotgroups <- c("Carbon export and sugar starvation","Hormone signalling",
+                "Light reactions and carbon fixation","Pigment biosynthesis",
+                "Cell wall remodelling","tf","Redox homeostasis")
+plotdf$FUNCTIONAL_GROUP[!plotdf$FUNCTIONAL_GROUP %in% plotgroups] <- "NA" 
+
+handpick <- plotdf %>%
+  filter(FUNCTIONAL_GROUP %in% plotgroups)
+set.seed(1)
+pd <- plotdf %>%
+    filter(!is.na(FUNCTIONAL_GROUP), FUNCTIONAL_GROUP != "NA") %>%
+    mutate(FUNCTIONAL_GROUP = recode(FUNCTIONAL_GROUP, tf = "Transcription factors"),
+           cluster = ifelse(log2fcLD > 0, "Higher in lower leaves", "Lower in lower leaves"),
+           FUNCTIONAL_GROUP = fct_reorder(FUNCTIONAL_GROUP, log2fcLD, median),
+           y = as.numeric(FUNCTIONAL_GROUP) + runif(n(), -0.15, 0.15),   # fixed jitter so labels match points
+           lab = ifelse(is.na(picked..original.) | picked..original. == "", NA, picked..original.))
+
+group_labels <- levels(pd$FUNCTIONAL_GROUP)
+group_colors <- c(
+  "Carbon export and sugar starvation" = "#556B2F",
+  "Light reactions and carbon fixation" = "goldenrod3",
+  "Pigment biosynthesis" = "#C1D16B",
+  "Cell wall remodelling" = "#80708A",
+  "Redox homeostasis" = "#A76F71",
+  "Hormone signalling" = "#918661",
+  "Transcription factors" = "steelblue3",
+  "NA" = "grey80")
+
+ggplot(pd, aes(log2fcLD, y, colour = FUNCTIONAL_GROUP)) +
+    geom_vline(xintercept = 0, linetype = 2, colour = "grey60") +
+    geom_point( alpha = 0.85) +
+    geom_text_repel(aes(label = lab), size = 3, max.overlaps = Inf,
+                    min.segment.length = 0, show.legend = FALSE, na.rm = TRUE) +
+    scale_y_continuous(breaks = seq_along(levels(pd$FUNCTIONAL_GROUP)),
+                       labels = paste0("<span style='color:",group_colors[group_labels],
+                                        "'>", group_labels, "</span>")) +
+    scale_size_continuous(name = "Correlation p-adj.", trans = "reverse",
+                        range = c(2,4)) +
+    scale_color_manual(values = group_colors) +
+    labs(x = "log<sub>2</sub> fold change (LxD)", y = NULL, colour = NULL) +
+    theme_classic() +
+    theme(axis.title.x = element_markdown(face = "bold"),
+          axis.text.y = ggtext::element_markdown(),
+          legend.position = "right",
+          panel.border = element_rect(colour = "black", fill = NA, linewidth = 1)) +
+  guides(colour = "none")
+
+
+ggsave("Manuscripts/02_sorghum_photosynthesisGRNs/Figures/DAPseq/EREB109_grndapoverlap_AphiPSIIvsFC.pdf",
+       geneoplot, width = 5.7, height = 3)
+
+# bHLH102 plot
+
+bhlh <- read.csv("Manuscripts/02_sorghum_photosynthesisGRNs/Figures/DAPseq/GRNdap_overlapgenes_SbbHLH102_groups.csv")
+bhlh$log2fcLD <- expDEGs$LxD.log2FoldChange[match(bhlh$Gene,expDEGs$Gene)]
+plotdf <- bhlh %>% filter(Gene %in% trait.genes$phiJ)
+table(plotdf$FUNCTIONAL_GROUP)
+
+pd <- plotdf %>%
+  filter(!is.na(FUNCTIONAL_GROUP), FUNCTIONAL_GROUP != "NA") %>%
+  filter(! FUNCTIONAL_GROUP %in% c("Other / unassigned","Stress and defence",
+                                   "Carbohydrate metabolism and sugar signalling")) %>%
+  mutate(FUNCTIONAL_GROUP = recode(FUNCTIONAL_GROUP,`Transcription factor`= "Transcription factors"),
+           cluster = ifelse(log2fcLD > 0, "Higher in lower leaves", "Lower in lower leaves"),
+           FUNCTIONAL_GROUP = fct_reorder(FUNCTIONAL_GROUP, log2fcLD, median),
+           y = as.numeric(FUNCTIONAL_GROUP) + runif(n(), -0.15, 0.15))
+
+group_labels <- levels(pd$FUNCTIONAL_GROUP)
+group_colors <- c("#556B2F","goldenrod3", "#C1D16B", "#80708A",
+                  "#A76F71", "#918661", "steelblue3","grey40")
+names(group_colors) <- group_labels
+
+set.seed(1)
+ggplot(pd, aes(log2fcLD, y, colour =FUNCTIONAL_GROUP, shape = cluster)) +
+    geom_vline(xintercept = 0, linetype = 2, colour = "grey60") +
+    geom_point(size = 2.5, alpha = 0.85) +
+    geom_text_repel(aes(label = label), size = 3, max.overlaps = Inf,
+                    min.segment.length = 0, show.legend = FALSE, na.rm = TRUE) +
+    scale_y_continuous(breaks = seq_along(levels(pd$FUNCTIONAL_GROUP)),
+                       labels = paste0("<span style='color:",group_colors[group_labels],
+                                        "'>", group_labels, "</span>")) +
+    # scale_size_continuous(name = "Correlation p-adj.", trans = "reverse",
+    #                     range = c(2,4)) +
+    scale_color_manual(values = group_colors) +
+    scale_shape_manual(values = c(0,15)) +
+    labs(x = "log<sub>2</sub> Fold change (LxD)", y = NULL, colour = NULL) +
+    theme_classic() +
+    theme(axis.title.x = element_markdown(face = "bold"),
+          axis.text.y = ggtext::element_markdown(),
+          legend.position = "none",
+          panel.border = element_rect(colour = "black", fill = NA, linewidth = 1)) -> geneoplot2
+
+ggsave("Manuscripts/02_sorghum_photosynthesisGRNs/Figures/DAPseq/bHLH_grndapoverlap_phiJ.pdf",
+       geneoplot2, width = 5.5, height = 3)
+
+myb103 <- read.csv("Manuscripts/02_sorghum_photosynthesisGRNs/Figures/DAPseq/GRNDAPoverlapgenes_SbMYB103_groups.csv")
+myb103$log2fcLD <- expDEGs$LxD.log2FoldChange[match(myb103$GeneID,expDEGs$Gene)]
+plotdf <- myb103 %>% filter(GeneID %in% trait.genes$phiCO2max)
+table(plotdf$FUNCTIONAL_GROUP)
+
+pd <- plotdf %>%
+  filter(!is.na(FUNCTIONAL_GROUP), FUNCTIONAL_GROUP != "NA") %>%
+  filter(! FUNCTIONAL_GROUP %in% c("Other / unassigned","Stress and defence",
+                                   "Cell growth and cytoskeleton")) %>%
+  mutate(FUNCTIONAL_GROUP = recode(FUNCTIONAL_GROUP,`Transcription factor`= "Transcription factors"),
+           cluster = ifelse(log2fcLD > 0, "Higher in lower leaves", "Lower in lower leaves"),
+           FUNCTIONAL_GROUP = fct_reorder(FUNCTIONAL_GROUP, log2fcLD, median),
+           y = as.numeric(FUNCTIONAL_GROUP) + runif(n(), -0.15, 0.15))
+
+group_labels <- levels(pd$FUNCTIONAL_GROUP)
+group_colors <- c("#556B2F","goldenrod3", "#C1D16B", "#80708A",
+                  "#A76F71", "#918661", "steelblue3","grey40")
+names(group_colors) <- group_labels
+
+set.seed(1)
+ggplot(pd, aes(log2fcLD, y, colour =FUNCTIONAL_GROUP, shape = cluster)) +
+    geom_vline(xintercept = 0, linetype = 2, colour = "grey60") +
+    geom_point(size = 2.5, alpha = 0.85) +
+    geom_text_repel(aes(label = label), size = 3, max.overlaps = Inf,
+                    min.segment.length = 0, show.legend = FALSE, na.rm = TRUE) +
+    scale_y_continuous(breaks = seq_along(levels(pd$FUNCTIONAL_GROUP)),
+                       labels = paste0("<span style='color:",group_colors[group_labels],
+                                        "'>", group_labels, "</span>")) +
+    # scale_size_continuous(name = "Correlation p-adj.", trans = "reverse",
+    #                     range = c(2,4)) +
+    scale_color_manual(values = group_colors) +
+    scale_shape_manual(values = c(0,15)) +
+    labs(x = "log<sub>2</sub> Fold change (LxD)", y = NULL, colour = NULL) +
+    theme_classic() +
+    theme(axis.title.x = element_markdown(face = "bold"),
+          axis.text.y = ggtext::element_markdown(),
+          legend.position = "none",
+          panel.border = element_rect(colour = "black", fill = NA, linewidth = 1)) -> geneoplot2
+
+ggsave("Manuscripts/02_sorghum_photosynthesisGRNs/Figures/DAPseq/MYB103_grndapoverlap_phiCO2max.pdf",
+       geneoplot2, width = 5, height = 3)
+
+```
+
+
+
+

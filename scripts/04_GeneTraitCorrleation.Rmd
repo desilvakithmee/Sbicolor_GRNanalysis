@@ -1,0 +1,132 @@
+---
+title: "Gene-to-trait correlation"
+author: "Kithmee De Silva"
+date: "2023-03-08"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+knitr::opts_knit$set(root.dir = here::here())
+
+library(dplyr)
+library(data.table)
+library(ggplot2)
+library(psych)
+library(GeneOverlap)
+library(corrplot)
+
+```
+
+```{r read data}
+#normalized counts
+normcounts_allsamples <- read.csv("Data/JGI_RNAseqData/SorghumFieldExp2023-filtered-DESeqNormalizedCounts.csv", row.names = 1)
+#trait data file
+trait.data <- data.table(read.csv("Data/FieldExperiment2023-traitdata-processed_Dec2026.csv"))
+
+#experimental design
+exp.design <- read.csv("Data/Experiment-design.csv")
+
+```
+
+```{r gene-trait correlation}
+# remove samples that weren't not sequenced
+trait.data[SampleID %in% colnames(normcounts_allsamples)] -> trait.data
+
+#rearrange so that the columns of expression data and row of the trait data table are aligned
+trait.data <- trait.data[match(colnames(normcounts_allsamples),trait.data$SampleID),]
+# Create data.table from expression data for genes, and transpose (genes should be columns)
+gene.expr.data = t(normcounts_allsamples)
+
+# separate trait data into table with treatments and traits
+names(trait.data)[c(1:11)]->key.names
+trait.data[,key.names,with=F] -> cor.key
+trait.data[,!key.names,with=F] -> trait.data
+
+# removing traits which are correlated to each other
+# plot trait-trait correlation
+corr.test(trait.data)$r %>% corrplot::corrplot()
+
+# after removing highly correlated traits
+trait.data_imp <- trait.data[,c("phiCO2max", "phiJ","phiG",
+                                "phiPS2.phiCO2","A.gsw_200","A.phiPSII_200",
+                                "A_50","A_200",
+                                "PhiCO2_50","PhiCO2_200",
+                                "PhiPS2_50", "PhiPS2_200", 
+                                "gsw_50", "gsw_200")]
+corr.test(trait.data_imp)$r %>% corrplot::corrplot(type = "upper")
+
+corr.test(trait.data_imp) -> corvalues
+testRes = cor.mtest(trait.data_imp, conf.level = 0.95)
+corrplot(corvalues$r, p.mat = testRes$p, diag=FALSE,
+         type = 'lower', order = 'hclust', tl.col = 'black',
+         cl.ratio = 0.2, tl.srt = 45, col = COL2('PRGn', 10), addrect = 2,
+         insig = 'label_sig', sig.level = c(0.001, 0.01),
+         pch.cex = 0.6, pch.col = 'grey20')
+
+
+```
+
+
+```{r gene-trait correlation}
+# use psych package to correlate each gene with each trait. Change default multiple testing correction to FDR
+corr.test(trait.data_imp, gene.expr.data, adjust="fdr", use = "pairwise.complete.obs") -> gene.trait.cor
+
+geneTrait <- as.data.frame(t(gene.trait.cor$r))
+#colnames(geneTrait) <- paste0(colnames(geneTrait),".cor")
+write.csv(geneTrait,"Results/FINAL/GeneTraitCorrelation-PearsonCorrelationCoefficient_allGenes.csv",
+          quote = F, row.names = T)
+
+geneTraitpadj <- as.data.frame(t(gene.trait.cor$p.adj))
+#colnames(geneTraitpadj) <- paste0(colnames(geneTraitpadj),".cor")
+write.csv(geneTraitpadj,"Results/FINAL/GeneTraitCorrelation-PearsonCorrelationp-adjustedvalues_allGenes.csv",
+          quote = F, row.names = T)
+```
+
+```{r subnetworks}
+# based on trait-trait correlation, picking traits for subnetworks that don't correlate to each other (too much) and have >100 DE genes correlated to trait at 0.001 padj cutoff
+pval_thresh <- 0.001
+subnetwork.traits <- names(trait.data_imp)
+
+colnames(gene.trait.cor$p.adj) <- gsub(".v5.1","",colnames(gene.trait.cor$p.adj))
+# get genes in each subnework at 0.7 correlation coefficient cutoff
+lapply(subnetwork.traits, function(x){
+  gene.trait.cor$p.adj[x,][which(abs(gene.trait.cor$p.adj[x,]) < pval_thresh)] %>% 
+    names}) -> sub.network.genes
+names(sub.network.genes)<- subnetwork.traits
+
+```
+
+
+```{r subnetworks}
+library(ComplexHeatmap)
+Genemat <- ComplexHeatmap::make_comb_mat(sub.network.genes)
+ss = ComplexHeatmap::set_size(Genemat)
+cs = ComplexHeatmap::comb_size(Genemat)
+ComplexHeatmap::UpSet(Genemat, pt_size = unit(3, "mm"), lwd = 3, 
+                      row_names_gp = gpar(fontsize = 10),
+                      comb_order = order(ComplexHeatmap::comb_degree(Genemat), cs),
+                      comb_col = c("darkorange4", "grey50", "grey40","grey30","grey20","grey10","grey10","grey10")[ComplexHeatmap::comb_degree(Genemat)],
+                      top_annotation = ComplexHeatmap::upset_top_annotation(Genemat, add_numbers = TRUE,
+                                                                            axis_param = list(gp = gpar(fontsize = 10, fontangle = 90)),show_annotation_name = F),
+                      left_annotation = upset_left_annotation(Genemat, gp = gpar(fill = "palegreen4"), add_numbers = T,
+                                                              axis_param = list(gp = gpar(fontsize = 10)), 
+                                                              show_annotation_name = F))
+
+
+gene_trait_count <- table(unlist(trait.genes)) %>%
+  as.data.frame() %>%
+  setNames(c("Gene", "N_traits"))
+plot_df <- gene_trait_count %>%
+  count(N_traits, name = "N_genes")
+
+ggplot(plot_df, aes(x = factor(N_traits), y = N_genes)) +
+  geom_col(fill = "steelblue4", width = 0.7) +
+  geom_text(aes(label = N_genes),  vjust = -0.3, size = 3.5) +
+  labs(x = "Number of associated traits",
+    y = "Number of genes") +
+  theme_classic() +
+  theme(axis.title = element_text(face = "bold"))
+```
+
+

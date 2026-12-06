@@ -1,0 +1,283 @@
+---
+title: "Network analysis: consensus GRNs"
+author: "Kithmee de Silva"
+date: "2023-08-22"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+knitr::opts_knit$set(root.dir = here::here())
+
+library(tidyverse)
+library(data.table)
+library(BioNERO)
+library(RobustRankAggreg)
+
+```
+
+```{r}
+# gene annotations
+gene.annot <- read.delim("Data/GeneAnnotations/Sbicolor_454_v3.1.1.annotation_info.txt")
+#TF annotation
+sbTFs <- read.csv("Data/GeneAnnotations/Sbicolor.TFs.csv", header = T)
+
+```
+
+
+```{r}
+# === loading all inferred networks ====
+
+# function to scale the edge weights
+scale_score <- function(x) {
+  if (all(is.na(x))) return(x)
+  if (max(x, na.rm = TRUE) == min(x, na.rm = TRUE)) {
+    return(rep(1, length(x))) } # avoid divide-by-zero
+  (x - min(x, na.rm = TRUE)) / (max(x, na.rm = TRUE) - min(x, na.rm = TRUE))}
+
+#GENIE3
+GENIE3.network <- data.table(read.csv("Results/TF-targetNetworks/DEGsGRNs/GENIE3_DEGgrn_12519degs1429TFs.csv"))
+colnames(GENIE3.network) <- c("TF","Target","G3score")
+#GENIE3.network <- GENIE3.network[1:(0.10*nrow(GENIE3.network)),]
+#GENIE3.network$G3rank <- rank(-GENIE3.network$G3score, ties.method = "average")
+GENIE3.network$G3score_scaled <- scale_score(GENIE3.network$G3score)
+
+#ARACNE
+ARACNE.network <- read.csv("Results/TF-TargetNetworks/DEGsGRNs/ARACNE_DEGgrn_11875degs_1428TFs.csv")
+colnames(ARACNE.network) <- c("TF","Target","ARACNEscore")
+setorder(ARACNE.network, cols=-"ARACNEscore")
+#ARACNE.network$ARACNErank <- rank(-ARACNE.network$ARACNEscore, ties.method = "average")
+ARACNE.network$ARACNEscore_scaled <- scale_score(ARACNE.network$ARACNEscore)
+
+# CLR
+CLR.network <- read.csv("Results/TF-TargetNetworks/DEGsGRNs/CLR_DEGgrn_11875degs_1428TFs.csv")
+colnames(CLR.network) <- c("TF","Target","CLRscore")
+setorder(CLR.network, cols=-"CLRscore")
+#CLR.network$CLRrank <- rank(-CLR.network$CLRscore, ties.method = "average")
+CLR.network$CLRscore_scaled <- scale_score(CLR.network$CLRscore)
+
+# GRNboost2
+GRNboost.network <- read.delim("Results/TF-TargetNetworks/DEGsGRNs/SorghumFieldExp2023_DEGsgrnboost2.tsv")
+colnames(GRNboost.network) <- c("TF","Target","GRNBscore")
+setorder(GRNboost.network, cols=-"GRNBscore")
+#GRNboost.network$GRNBrank <- rank(-GRNboost.network$GRNBscore, ties.method = "average")
+GRNboost.network$GRNBscore_scaled <- scale_score(GRNboost.network$GRNBscore)
+
+```
+
+```{r}
+#select how many edges you want to compare
+n <- 10000
+# List of preloaded networks
+network_list <- list(
+  GENIE3 = GENIE3.network[1:n, 1:2], 
+  GRNBoost = GRNboost.network[1:n, 1:2], 
+  ARACNE = ARACNE.network[1:n, 1:2],
+  CLR = CLR.network[1:n, 1:2]
+)
+
+# Convert each network into a character vector of "TF->Target" edges
+edge_sets <- lapply(network_list, function(df) paste(df[[1]], df[[2]], sep = "->"))
+
+# Find total unique edges across all networks
+all_edges <- unique(unlist(edge_sets))
+
+# Count how many networks contain each edge
+edge_counts <- table(unlist(edge_sets))
+
+# Summary statistics
+cat("Total unique edges across networks:", length(all_edges), "\n")
+cat("Edges present in all networks:", sum(edge_counts == length(network_list)), "\n")
+
+# Compute pairwise Jaccard similarity between networks
+jaccard_similarity <- function(set1, set2) {
+  length(intersect(set1, set2)) / length(union(set1, set2))
+}
+
+pairwise_jaccard <- outer(names(edge_sets), names(edge_sets), Vectorize(function(x, y) {
+  if (x == y) return(1)
+  jaccard_similarity(edge_sets[[x]], edge_sets[[y]])
+}))
+
+# Convert to matrix format
+rownames(pairwise_jaccard) <- colnames(pairwise_jaccard) <- names(edge_sets)
+
+# Display Jaccard similarity matrix
+print(pairwise_jaccard)
+
+# top 50 most connected TFs in each network
+hubTFs <- lapply(network_list, function(df) get_hubs_grn(df, top_n = 50)$Gene)
+
+# overlap of TFs - how many of the TFs are common
+overlapMat <- outer(hubTFs,hubTFs, Vectorize(intersect)) 
+overlapMat[] <- lapply(overlapMat, length)
+overlapMat
+DEGmat <- ComplexHeatmap::make_comb_mat(hubTFs)
+ComplexHeatmap::UpSet(DEGmat,
+                      bg_pt_col = "lightgray", bg_col = "gray94", lwd = 3,
+                      top_annotation = upset_top_annotation(DEGmat, add_numbers = TRUE,
+                                            axis_param = list(gp = gpar(fontsize = 8)),
+                                            show_annotation_name = F),
+                      row_names_gp = gpar(fontsize = 12))
+
+```
+
+```{r}
+# subset the top 20% edges for merging networks
+top_fraction <- 0.20
+subset_top <- function(df, score_col) {
+  df %>%
+    arrange(desc(.data[[score_col]])) %>%
+    slice_head(n = ceiling(top_fraction * nrow(df)))}
+
+GENIE3.sub   <- subset_top(GENIE3.network, "G3score_scaled")
+ARACNE.sub   <- subset_top(ARACNE.network, "ARACNEscore_scaled")
+CLR.sub      <- subset_top(CLR.network, "CLRscore_scaled")
+GRNboost.sub <- subset_top(GRNboost.network, "GRNBscore_scaled")
+
+# merge networks
+mergedNetworkDT <- Reduce(function(x, y)
+  merge(x, y, by = c("TF", "Target"), all = TRUE),
+  list(
+    GENIE3.sub[, c("TF","Target","G3score_scaled")],
+    ARACNE.sub[, c("TF","Target","ARACNEscore_scaled")],
+    CLR.sub[, c("TF","Target","CLRscore_scaled")],
+    GRNboost.sub[, c("TF","Target","GRNBscore_scaled")] 
+  )) %>% as.data.frame()
+score_cols <- grep("_scaled$", names(mergedNetworkDT), value = TRUE)
+
+# CRITERIA 01: calculate support from each methodological family
+mergedNetworkDT$Family1 <- !is.na(mergedNetworkDT$ARACNEscore_scaled) | !is.na(mergedNetworkDT$CLRscore_scaled)
+mergedNetworkDT$Family2 <- !is.na(mergedNetworkDT$G3score_scaled) | !is.na(mergedNetworkDT$GRNBscore_scaled)
+mergedNetworkDT$Frequency <- rowSums(!is.na(mergedNetworkDT[, score_cols]))
+
+#  CRITERIA 02:identify TF-TF edges
+mergedNetworkDT$TF_TF <- mergedNetworkDT$TF %in% sbTFs$GeneID & mergedNetworkDT$Target %in% sbTFs$GeneID
+# TF-TF edges supported by both GENIE3 and GRNBoost2
+mergedNetworkDT$TF_TF_G3_GRNB <- mergedNetworkDT$TF_TF & !is.na(mergedNetworkDT$G3score_scaled) & !is.na(mergedNetworkDT$GRNBscore_scaled)
+
+# computing the average and median score
+mergedNetworkDT$Average_Score <- rowMeans(mergedNetworkDT[, score_cols], na.rm = TRUE)
+#mergedNetworkDT$Median_Score <- apply(mergedNetworkDT[, score_cols], 1, median, na.rm = TRUE)
+
+# adding atac data
+# atacDT <- read.csv("Data/DAP-seq/atacACRs_Zhou2021.csv")
+# length(intersect(mergedNetworkDT$Target, atacDT$Gene.ID))
+atacDT2 <- read.csv("Data/DAP-seq/ATAC_Sorghum_rep2_filtered.csv") 
+atacDT2 <- atacDT2 %>% filter(annotation %in% "Promoter")
+length(intersect(mergedNetworkDT$Target,unique(atacDT2$geneId)))
+allATACgenes <- unique(atacDT2$geneId)
+
+mergedNetworkDT$ATAC[mergedNetworkDT$Target %in% allATACgenes] <- 1
+  
+consensus_hybrid <- mergedNetworkDT %>%
+  filter(Family1 & Family2 | TF_TF_G3_GRNB) %>%
+  #filter(Frequency >= 2) %>%
+  filter(ATAC == 1) %>%
+  arrange(desc(Average_Score)) 
+
+write.csv(consensus_hybrid,"Results/TF-TargetNetworks/ConsensusGRNs/DEGgrn_consensus_groupedmethod_ATACfiltered.csv", row.names = F)
+```
+
+
+```{r}
+# GRN 
+GRNdt <- read.csv("Results/TF-TargetNetworks/ConsensusGRNs/DEGgrn_consensus_groupedmethod_ATACfiltered.csv")
+
+combination_df <- GRNdt %>%
+  mutate(ARACNE = !is.na(ARACNEscore_scaled),
+         CLR    = !is.na(CLRscore_scaled),
+         GENIE3 = !is.na(G3score_scaled),
+         GRNBoost2 = !is.na(GRNBscore_scaled)) %>%
+  mutate(combination = apply(dplyr::select(., ARACNE, CLR, GENIE3, GRNBoost2),1,
+      function(x) paste(names(x)[x],collapse = " + "))) %>%
+  dplyr::count(combination, sort = TRUE)
+
+ggplot(combination_df,
+  aes(x = reorder(combination, n), y = n)) +
+  geom_col(fill = "lightsteelblue",colour = "white", width = 0.7) +
+  geom_text(data = combination_df, aes(x = combination, y = n+10000, label = n),
+    inherit.aes = FALSE, size = 3) +
+  coord_flip() +
+  theme_classic() +
+  labs(x = "GRN inference tool combination",
+    y = "Number of consensus edges") +
+  theme(axis.title = element_text(face = "bold")) -> p1
+
+table(GRNdt$TF) %>% hist()
+degree_df <- data.frame(outdegree = as.numeric(table(GRNdt$TF)))
+ggplot(degree_df, aes(x = outdegree)) +
+  geom_histogram(aes(y = after_stat(density)), bins = 30, fill = "lightsteelblue", color = "white") +
+  geom_density(linewidth = 1,colour = "grey20", alpha = 0.8) +
+  theme_classic() +
+  labs(x = "TF outdegree", y = "Density") +
+  theme(axis.title = element_text(face = "bold")) -> p2
+
+degree_df <- GRNdt %>%
+  dplyr::count(TF, name = "outdegree")
+degree_freq <- degree_df %>%
+  dplyr::count(outdegree, name = "n_nodes")
+ggplot(degree_freq, aes(x = outdegree, y = n_nodes)) +
+  geom_point(size = 2) +
+  scale_x_log10() +
+  scale_y_log10() +
+  theme_classic() +
+  labs(x = "TF outdegree",y = "Number of TFs")
+
+# complementary cumulative distribution function
+# Function to calculate TF outdegree CCDF
+get_ccdf <- function(grn, network_name) {
+  degree_values <- grn %>%
+    dplyr::count(TF, name = "outdegree") %>%
+    pull(outdegree)
+  
+  data.frame(degree = sort(unique(degree_values))) %>%
+    rowwise() %>%
+    mutate(P_ge_k = mean(degree_values >= degree),
+      Network = network_name) %>%
+    ungroup()
+}
+
+# Calculate CCDF for each network
+ccdf_all <- bind_rows(
+  get_ccdf(ARACNE.network, "ARACNE"),
+  get_ccdf(CLR.network, "CLR"),
+  get_ccdf(GENIE3.network, "GENIE3"),
+  get_ccdf(GRNboost.network, "GRNBoost2"),
+  get_ccdf(GRNdt, "Merged")
+)
+
+ggplot(ccdf_all, aes(x = degree, y = P_ge_k, color = Network)) +
+  geom_line(linewidth = 0.8) +
+  geom_point(size = 0.4) +
+  scale_x_log10() +
+  scale_y_log10() +
+  scale_color_brewer(palette = "Pastel1") +
+  theme_classic() +
+  labs(x = "TF outdegree", y = "P(K ≥ k)", color = "GRN") +
+  theme(axis.title = element_text(face = "bold")) -> p3
+
+ccdf_all <- bind_rows(
+  get_ccdf(ARACNE.sub, "ARACNE"),
+  get_ccdf(CLR.sub, "CLR"),
+  get_ccdf(GENIE3.sub, "GENIE3"),
+  get_ccdf(GRNboost.sub, "GRNBoost2"),
+  get_ccdf(GRNdt, "Merged")
+)
+
+ggplot(ccdf_all, aes(x = degree, y = P_ge_k, color = Network)) +
+  geom_line(linewidth = 0.8) +
+  geom_point(size = 0.4) +
+  scale_x_log10() +
+  scale_y_log10() +
+  scale_color_brewer(palette = "Pastel1") +
+  theme_classic() +
+  labs(x = "TF outdegree", y = "P(K ≥ k)", color = "GRN") +
+  theme(axis.title = element_text(face = "bold")) -> p4
+
+ggarrange(ggarrange(p1,p2, nrow = 1, ncol = 2, widths = c(1.5,1)), ggarrange(p3,p4, ncol = 2, common.legend = T, legend = "right"), nrow = 2)
+ggsave("Manuscripts/02_sorghum_photosynthesisGRNs/Figures/GRNs/GRNstats.pdf",
+       ggarrange(ggarrange(p1,p2, nrow = 1, ncol = 2, widths = c(1.5,1)), ggarrange(p3,p4, ncol = 2, common.legend = T, legend = "right"), nrow = 2),
+      width = 7.5, height = 5)
+
+```

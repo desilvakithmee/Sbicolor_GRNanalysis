@@ -1,0 +1,445 @@
+---
+title: "Plotting traits"
+author: "Kithmee de Silva"
+date: "2026-09-02"
+output:
+  html_document: default
+  pdf_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_knit$set(root.dir = here::here())
+knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE, fig.width = 5.5, fig.height = 4)
+
+library(dplyr)
+library(ggplot2)
+library(RColorBrewer)
+library(ggpubr)
+library(tidyr)
+library(ggtext)
+library(multcompView)
+library(patchwork)
+library(purrr)
+library(broom)
+
+```
+
+```{r}
+# read data file
+traitData <- read.csv("Data/FieldExperiment2023-traitdata-processed_Dec2025.csv")
+traitData[1:4] <- lapply(traitData[1:4], factor)
+traitData$Category <- factor(paste(traitData$Row.position,traitData$Canopy.position, sep = "_"),
+                                levels = c("Inner_Bottom","Border_Bottom","Inner_Top","Border_Top"))
+traitData$Accession <- factor(traitData$Accession, levels = c("Bassi Kaba","Keninke","Nieniko Dagafara","IS_11077","PRE_0159"))
+
+# traits of interest
+selectedtraits <- c("phiCO2max", "A.gsw","phiG", "phiJ", "phiPS2.phiCO2","A.phiPSII",
+                    "A_50","A_200","PhiCO2_50","PhiCO2_200","ETR_50","ETR_200",
+                    "gsw_50", "gsw_200", "PhiPS2_50", "PhiPS2_200")
+
+trait_labels <- c(phiCO2max = "ΦCO2max",
+  A.gsw = "Wi (at 200 μmol m⁻² s⁻¹)",
+  phiG = "ΦG (gsw/Qabs)",
+  phiJ = "ΦJ (ETR/Qabs)",
+  phiPS2.phiCO2 = "ΦPSII / ΦCO2",
+  A.PhiS2 = "A/ΦPSII (at 200 μmol m⁻² s⁻¹)",
+  ETR_50 = "ETR (at 50 μmol m⁻² s⁻¹)",
+  ETR_200 = "ETR (at 200 μmol m⁻² s⁻¹)",
+  A_50 = "A (at 50 μmol m⁻² s⁻¹)",
+  A_200 = "A (at 200 μmol m⁻² s⁻¹)",
+  gsw_50 = "gsw (at 50 μmol m⁻² s⁻¹)",
+  gsw_200 = "gsw (at 200 μmol m⁻² s⁻¹)",
+  PhiPS2_50 = "ΦPSII (at 50 μmol m⁻² s⁻¹)",
+  PhiPS2_200 = "ΦPSII (at 200 μmol m⁻² s⁻¹)",
+  PhiCO2_50 = "ΦPCO2 (at 50 μmol m⁻² s⁻¹)",
+  PhiCO2_200 = "ΦPCO2 (at 200 μmol m⁻² s⁻¹)")
+
+# removing outliers
+remove_outliers <- function(x) {
+  qnt <- quantile(x, probs = c(0.25, 0.75), na.rm = TRUE)
+  fence <- 1.5 * IQR(x, na.rm = TRUE)
+  x[x < (qnt[1] - fence)] <- NA
+  x[x > (qnt[2] + fence)] <- NA
+  return(x)
+}
+
+traitData <- traitData %>%
+  group_by(Accession, Row.position, Canopy.position) %>%
+  mutate(across(all_of(selectedtraits), ~ remove_outliers(.x))) %>%
+  ungroup()
+
+```
+```{r}
+category_order <- c("Inner_Bottom", "Inner_Top", "Border_Bottom","Border_Top")
+#  anova significance labels
+fmt_p <- function(p) {ifelse(is.na(p), "NA", ifelse(p < 0.001, "<0.001", sprintf(" %.3f", p)))}
+fmt_sig <- function(p) {case_when(
+    is.na(p)    ~ "NA",
+    p < 0.001   ~ "***",
+    p < 0.01    ~ "**",
+    p < 0.05    ~ "*",
+    TRUE        ~ "n.s.")}
+
+plot_trait <- function(data, trait) {
+  
+  # ANOVA
+  formula_trait <- as.formula(paste0("`", trait, "` ~ Accession * Category"))
+  aov_model <- aov(formula_trait, data = data)
+  pvals <- summary(aov_model)[[1]][["Pr(>F)"]][1:3]
+  
+  anova_labels <- tibble(label = paste( paste0("Genotype: ", fmt_sig(pvals[1])),
+                                        paste0("Category: ", fmt_sig(pvals[2])),
+                                        paste0("GxC: ", fmt_sig(pvals[3])),
+                                        sep = "\n")) %>%
+    mutate(Category = factor(category_order[1], levels = category_order,
+                               labels = c(gsub("_"," ",category_order))))
+              
+  # Tukey test
+  hsd <- TukeyHSD(aov_model)
+  sig_letters <- multcompLetters4(aov_model, hsd)
+  
+  # Extract letters for Accession × Category
+  letters_df <- data.frame(Letters = sig_letters$`Accession:Category`$Letters) %>%
+    tibble::rownames_to_column("group") %>%
+    separate(group, into = c( "Accession", "Category"), sep = ":")
+  
+  # Maximum value for placing significance letters
+  value_max <- data %>%
+    group_by(Accession, Category) %>%
+    summarise(max_value = max(.data[[trait]], na.rm = TRUE), .groups = "drop") %>%
+    left_join(letters_df, by = c("Accession", "Category"))
+  
+  # Add spacing for significance letters
+  trait_range <- range(data[[trait]], na.rm = TRUE)
+  offset <- diff(trait_range) * 0.05
+  value_max <- value_max %>%
+    mutate(Category = factor(Category, levels = category_order,
+                               labels = c(gsub("_"," ",category_order))),
+           label_y = max_value + offset)
+  
+  # Generate plot
+    p <- data %>% 
+      mutate(Category = factor(Category, levels = category_order,
+                               labels = c(gsub("_"," ",category_order)))) %>%
+      ggplot(aes(x = Accession, y = .data[[trait]], fill = Accession)) +
+      geom_boxplot(alpha = 0.8, outliers = FALSE, box.colour = "white",
+                   whisker.linewidth = 0.4, median.colour = "white", median.linewidth = 0.4) +
+      geom_point(alpha = 0.5, size = 1) +
+      geom_text(data = value_max, aes(x = Accession, y = label_y, label = Letters),
+                inherit.aes = FALSE, vjust = -0.3, size = 2.5, colour = "grey50") +
+      geom_text(data = anova_labels,aes(x = 1, y = trait_range[2]* 1.05, label = label),
+                inherit.aes = FALSE, hjust = 0, vjust = 1, size = 2.5, color = "steelblue4") +
+      scale_fill_manual(values = c(`Bassi Kaba`="#aab597",`Keninke`="#556b2f",
+                               `Nieniko Dagafara`="#2b3618", 
+                               `IS_11077`="#c0ae5a",`PRE_0159`="#766033"), 
+                    name = "") +
+      facet_wrap(~ Category, nrow = 1, strip.position = "bottom") +
+      ylab(trait_labels[[trait]]) +
+      theme_classic() +
+      theme(axis.text.x = element_blank(),
+        axis.title.x = element_blank(),
+        axis.title.y = element_text(face = "bold", size = 10),
+        axis.ticks.x = element_blank(),
+        strip.background = element_blank(),
+        strip.text = element_text(size = 8),
+        strip.placement = "bottom",
+        legend.position = "bottom")
+    
+  return(p)
+}
+
+```
+```{r}
+library(patchwork)
+
+plots <- lapply(selectedtraits[c(2,3,4,6:16)], function(trait) {
+  plot_trait(traitData, trait) 
+})
+
+combined1 <- wrap_plots(plots, ncol = 3) +
+  plot_layout(guides = "collect") +         # one shared legend instead of 16
+  plot_annotation(tag_levels = "A") &       # A, B, C… panel labels
+  theme(legend.position = "top")
+
+ggsave("Manuscripts/02_sorghum_photosynthesisGRNs/Figures/Trait plots/Traitplots_all_newderivedratios.pdf",
+       combined1, width = 12, height = 14)
+
+plots <- lapply(selectedtraits[c(2,3,4,6)], function(trait) {
+  plot_trait(traitData, trait) 
+})
+
+combined1 <- wrap_plots(plots, ncol = 2) +
+  plot_layout(guides = "collect") +         # one shared legend instead of 16
+  plot_annotation(tag_levels = "A") &       # A, B, C… panel labels
+  theme(legend.position = "top")
+
+ggsave("Manuscripts/02_sorghum_photosynthesisGRNs/Figures/Trait plots/Traitplots_derivedtraits.pdf",
+       combined1, width = 7, height = 8)
+
+```
+```{r}
+# Effects of genotype and canopy position on traits
+# Two-way ANOVA followed by Tukey's HSD for L, LxD and D (Figure 1C)
+
+dt <- read.csv("Data/Physiology/alldata_gasexchange_round1_field.csv")
+
+dt$Category <- factor(paste(dt$Row.position,dt$Canopy.position, sep = "_"),
+                                levels = c("Inner_Bottom","Border_Bottom","Inner_Top","Border_Top"))
+dt$Accession.type[dt$Accession %in% c("Bassi Kaba","Keninke","Nieniko Dagafara")] <- "Erectophile"
+dt$Accession.type[dt$Accession %in% c("IS_11077","PRE_0159")] <- "Planophile"
+
+category_order <- c("Inner_Bottom", "Border_Bottom", "Inner_Top", "Border_Top")
+#  anova significance labels
+fmt_p <- function(p) {ifelse(is.na(p), "NA", ifelse(p < 0.001, "<0.001", sprintf(" %.3f", p)))}
+fmt_sig <- function(p) {case_when(
+    is.na(p)    ~ "NA",
+    p < 0.001   ~ "***",
+    p < 0.01    ~ "**",
+    p < 0.05    ~ "*",
+    TRUE        ~ "")}
+
+plot_trait <- function(data, trait) {
+  
+  formula_trait <- as.formula(paste0("`", trait, "` ~ Accession * Category + Block"))
+
+  # ANOVA
+  aov_model <- aov(formula_trait, data = data)
+  anova_p <- summary(aov_model)[[1]][["Pr(>F)"]][1:4]
+  
+  # Tukey test
+  hsd <- TukeyHSD(aov_model)
+  
+  # Specific Category comparisons
+  comparisons <- c(
+    "Border_Bottom-Inner_Bottom",
+    "Inner_Top-Inner_Bottom",
+    "Border_Top-Border_Bottom")
+  
+  tukey_p <- hsd$Category[comparisons, "p adj"]
+  
+  # Combine
+  data.frame(
+    Trait = trait,
+    Accession = anova_p[1],
+    Category = anova_p[2],
+    `Accession × Category` = anova_p[4],
+    `L` = tukey_p[1],
+    `LxD` = tukey_p[2],
+    `D` = tukey_p[3],
+    check.names = FALSE)
+}
+
+pval_df <- purrr::map_dfr(selectedtraits, ~ plot_trait(traitData, .x))
+pval_df <- rbind(pval_df, plot_trait(dt %>% filter(Qin_r == 200),"Qabs"))
+
+pval_df %>% reshape2::melt(value.name = "p.adj", variable.name = "Group") -> plotDT
+plotDT$sig <- fmt_sig(plotDT$p.adj)
+
+plotDT %>%
+  mutate(Trait = factor(Trait, levels = rev(c("phiCO2max","A.gsw","phiG","phiJ","phiPS2.phiCO2","A.phiPSII",
+                                          "A_50", "A_200", "PhiCO2_50", "PhiCO2_200", 
+                                          "ETR_50", "ETR_200","PhiPS2_50", "PhiPS2_200",   
+                                          "gsw_50", "gsw_200", "Qabs")))) %>%
+  ggplot(aes(x = Group, y = Trait, fill = -log10(p.adj))) +
+  geom_tile(colour = "grey10") +
+  scale_fill_gradient(low = "white", high = "skyblue4") +
+  geom_text(aes(label = sig),
+            color = "grey10", size = 3,
+            fontface = "bold") +
+   labs(x = "", y = "") +
+  theme_classic() -> anovaheatmap
+
+ggsave("Manuscripts/02_sorghum_photosynthesisGRNs/Figures/Trait plots/Fig1B_anova_all_final.pdf",
+       anovaheatmap, height = 5, width = 4)
+# 
+write.csv(pval_df, "Manuscripts/02_sorghum_photosynthesisGRNs/Figures/Trait plots/Fig1B_anova_data_Accesion_110326.csv", row.names = F)
+
+# corrected p-values for ANOVA
+anova_res <- map_dfr(selectedtraits, function(tr) {
+    f   <- as.formula(paste0("`", tr, "` ~ Accession * Category"))
+    fit <- aov(f, data = traitData)
+    tidy(fit) %>%
+        filter(term != "Residuals") %>%
+        mutate(trait = tr, df_resid = df.residual(fit))
+}) %>%
+    select(trait, term, df, df_resid, F = statistic, P = p.value) %>%
+    group_by(term) %>%                                   # adjust within each term, across traits
+    mutate(P_adj = p.adjust(P, method = "BH")) %>%
+    ungroup() %>%
+    mutate(sig = cut(P_adj, c(-Inf, 0.001, 0.01, 0.05, Inf),
+                     labels = c("***", "**", "*", "ns"), right = FALSE))
+
+anova_res
+# wide summary table (P_adj per term, one row per trait) for the supplement
+anova_res %>%
+    select(trait, term, P_adj) %>%
+    pivot_wider(names_from = term, values_from = P_adj)
+
+write.csv(anova_res, "Manuscripts/02_sorghum_photosynthesisGRNs/Figures/Trait plots/Fig1B_anova_data_Accesion_adjusted.csv", row.names = F)
+```
+
+
+```{r}
+# Canopy light interception (Figure 1a)
+
+library(lme4)
+library(emmeans)
+light.data <- read.csv("Data/Physiology/sunscan_fieldexperiment_2023.csv")
+light.data$line <- factor(light.data$line, levels = c("Bassi Kaba","Keninke","Nieniko Dagafara","IS_11077","PRE 0159"))
+
+light.data <- light.data %>%
+  mutate(transmittance = transmitted / incident,
+         light_intercepted = (incident / transmitted)/100,
+         extinction_k = -log(transmittance) / LAI)
+
+# --- 1. Interception fraction per reading ---------------------------------
+rho <- 0.05   # assumed canopy PAR reflectance, for the sensitivity check only
+
+newdt <- light.data %>%
+  mutate(
+    f_ipar = 1 - transmitted / incident,
+    f_ipar = pmin(pmax(f_ipar, 0), 1),          # clip to [0, 1]; T > I can occur from sunflecks
+    f_apar_approx = pmax(f_ipar - rho, 0),       # rough absorbed fraction (sensitivity only)
+    canopy_type = ifelse(line %in% c("Bassi Kaba", "Keninke", "Nieniko Dagafara"),
+                         "Erectophile", "Planophile"))
+
+d <- newdt %>%
+  filter(row == "inner") %>%
+  mutate(fipar = 1 - transmittance) %>%
+  group_by(canopy_type, block, dae) %>%                 # average the reps per plot and day
+  summarise(fipar = mean(fipar, na.rm = TRUE), .groups = "drop") %>%
+  mutate(block = factor(block), dae_f = factor(dae),
+         plot_id = interaction(canopy_type, block))
+
+# 1) Repeated-measures model: do lines differ, and does it change over time?
+m <- lmer(fipar ~ canopy_type * dae_f + block + (1 | plot_id), data = d)
+anova(m)
+
+# Line comparisons at each timepoint (Tukey-adjusted)
+emm <- emmeans(m, pairwise ~ canopy_type | dae_f, adjust = "tukey")
+as.data.frame(emm$contrasts) %>% filter(p.value < 0.05)
+
+# --- 2. Average sub-samples within each plot, then across blocks -----------
+plot_means <- newdt %>%
+  group_by(dae, line, canopy_type, block, row) %>%
+  summarise(f_ipar = mean(f_ipar, na.rm = TRUE), .groups = "drop")
+
+line_means <- plot_means %>%
+  group_by(dae, line, canopy_type, row) %>%
+  summarise(mean = mean(f_ipar), se = sd(f_ipar) / sqrt(n()), n = n(),
+            .groups = "drop")
+
+# --- 3. Plot ---------------------------------------------------------------
+line_means %>%
+  filter(row == "inner") %>%
+ggplot(aes(dae, mean, colour = line)) +
+  geom_ribbon(aes(ymin = mean - se, ymax = mean + se, fill = line),
+              alpha = 0.12, colour = NA, show.legend = FALSE) +
+  geom_line(linewidth = 0.7) +
+  geom_point(size = 2.2, stroke = 0.6, fill = "white", shape = 21) +
+  facet_wrap(~ row, labeller = labeller(row = c(inner = "Inner rows",
+                                                border = "Border rows"))) +
+  scale_color_manual(values = c(`Bassi Kaba`="#aab597",`Keninke`="#556b2f",
+                               `Nieniko Dagafara`="#2b3618", 
+                               `IS_11077`="#c0ae5a",`PRE 0159`="#766033"), 
+                    name = "") +
+  scale_fill_manual(values = c(`Bassi Kaba`="#aab597",`Keninke`="#556b2f",
+                               `Nieniko Dagafara`="#2b3618", 
+                               `IS_11077`="#c0ae5a",`PRE 0159`="#766033"), 
+                    name = "") +
+  #scale_linetype_manual(values = c(Erectophile = "solid", Planophile = "22"),
+  #                      name = NULL) +
+  scale_y_continuous(limits = c(0, 1), breaks = seq(0, 1, 0.25),
+                     expand = expansion(mult = c(0, 0.02))) +
+  geom_vline(xintercept = 41, alpha = 0.6, linewidth = 0.8, linetype = "dotted") +
+  labs(x = "Days after emergence",
+       y = expression("Fraction of intercepted PAR ("*italic(f)[IPAR]*")")) +
+  theme_classic(base_size = 11) +
+  theme(panel.grid.major.y = element_line(colour = "grey92", linewidth = 0.3),
+        strip.background   = element_blank(),
+        strip.text         = element_text(face = "bold"),
+        legend.position    = "top",
+        legend.key.width   = unit(1.4, "lines")) -> p2
+
+ggsave(paste0("Manuscripts/02_sorghum_photosynthesisGRNs/Figures/Trait plots/Traitplot_fractionintercepted.pdf"),
+        p2, width = 3.5, height = 4)
+
+```
+```{r}
+# Spider plot: trait profiles per canopy position (genotypes averaged: Figure 1E)
+
+# Each trait is min-max scaled 0-1 across ALL samples first, then averaged per group,
+# so group means sit inside the 0-1 range instead of being stretched to the edges.
+
+library(dplyr)
+library(fmsb)
+
+# ---- Step 1: scale each trait 0-1 at the sample level ----
+scale01 <- function(x) {
+  rng <- range(x, na.rm = TRUE)
+  if (diff(rng) == 0) return(rep(0.5, length(x)))   # constant trait: avoid divide-by-zero
+  (x - rng[1]) / diff(rng)
+}
+
+selectedtraits <- c("phiCO2max", "A.gsw","phiG", "phiJ", "phiPS2.phiCO2","A.phiPSII",
+                    "A_200","PhiCO2_200","ETR_200",
+                     "gsw_200","PhiPS2_200")
+trait_scaled <- traitData %>%
+  ungroup() %>%
+  mutate(across(all_of(selectedtraits), scale01))
+
+# ---- Step 2: average the scaled values per group ----
+group_order <- c("Inner-bottom", "Border-bottom", "Inner-top", "Border-top")
+
+# radar_df <- trait_scaled %>%
+#   mutate(group = paste(Row.position, tolower(Canopy.position), sep = "-")) %>%
+#   group_by(group) %>%
+#   summarise(across(all_of(selectedtraits), \(x) mean(x, na.rm = TRUE)), .groups = "drop") %>%
+#   mutate(group = factor(group, levels = group_order)) %>%
+#   arrange(group)
+
+# for scaling after averaging
+radar_df <- traitData %>%
+  mutate(group = paste(Row.position, tolower(Canopy.position), sep = "-")) %>%
+  group_by(group) %>%
+  summarise(across(all_of(selectedtraits), \(x) mean(x, na.rm = TRUE)), .groups = "drop") %>%
+  mutate(group = factor(group, levels = group_order)) %>%
+  arrange(group)
+
+radar_df <- radar_df %>%
+     ungroup() %>%
+     mutate(across(all_of(selectedtraits), scale01))
+ 
+# ---- Step 3: build the fmsb table (row 1 = max, row 2 = min, then the groups) ----
+radar_plot <- rbind(
+  setNames(as.data.frame(t(rep(1, length(selectedtraits)))), selectedtraits),
+  setNames(as.data.frame(t(rep(0, length(selectedtraits)))), selectedtraits),
+  as.data.frame(radar_df[selectedtraits])
+)
+rownames(radar_plot) <- c("max", "min", as.character(radar_df$group))
+
+# ---- Colours (matched to rows by name, not by position) ----
+colors_border <- c(`Border-bottom` = "#c78218",
+                   `Border-top`    = "#edc71d",
+                   `Inner-bottom`  = "#a4738f",
+                   `Inner-top`     = "#ae95c6")
+colors_border <- colors_border[as.character(radar_df$group)]
+colors_in     <- scales::alpha(colors_border, 0.1)
+
+# ---- Plot ----
+# Keep the max/min rows and maxmin = TRUE so the axes run 0-1 for every trait.
+# (maxmin = FALSE would re-stretch the group means to the edges again.)
+radarchart(radar_plot, axistype = 1, maxmin = TRUE,
+           seg = 4, caxislabels = c("0", "0.25", "0.5", "0.75", "1"),
+           pcol = colors_border, plwd = 3, plty = 1,
+           pfcol = colors_in,
+           cglcol = "grey", cglty = 1, cglwd = 0.8, axislabcol = "grey40",
+           calcex = 0.7, vlcex = 0.8)
+
+legend(x = 1.3, y = 1,
+       legend = names(colors_border),
+       bty = "n", pch = 20, col = colors_border,
+       text.col = "black", cex = 0.8, pt.cex = 2)
+```
+
+
