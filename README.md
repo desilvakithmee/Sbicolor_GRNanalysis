@@ -2,7 +2,7 @@
 
 R code for the analyses in:
 
-> De Silva K, Pelech E, Singh A, Maodzeka A, Lawson T, Long SP, Brooks MD, Leonelli LB. *Leveraging Canopy Position to Reveal Regulators of Photosynthesis in Energy Sorghum*. *Journal of Experimental Botany* (in review). [DOI to be added]
+> De Silva K, Pelech E, Singh A, Maodzeka A, Lawson T, Long SP, Brooks MD, Leonelli LB. *Leveraging Canopy Position to Reveal Regulators of Photosynthesis in Energy Sorghum*. *Journal of Experimental Botany* (in review).
 
 We combined field light-response measurements, RNA-seq and gene regulatory network (GRN) inference to identify transcription factors (TFs) that regulate light-limited photosynthesis in five field-grown energy sorghum (*Sorghum bicolor*) accessions. Upper and lower canopy leaves were sampled from shaded inner rows and sunlit border rows, giving three contrasts: light (L; inner- vs border-bottom), development (D; border-bottom vs border-top) and light × development (L×D; inner-bottom vs inner-top). Candidate TFs were validated with DAP-seq and EMS mutant phenotyping.
 
@@ -62,7 +62,7 @@ BiocManager::install(c("DESeq2", "topGO", "GO.db", "GeneOverlap", "GENIE3", "Bio
 
 Exact package versions are listed in `sessionInfo.txt`.
 
-**External tools:** GRNBoost2 was run outside R with [Arboreto/Inferelator], using the files written by `04_Networkconstruction.Rmd`. DAP-seq libraries were processed and peaks called before `07_DAPseq_processing.Rmd`.
+**External tools:** GRNBoost2 was run outside R with Arboreto, using the files written by `04_Networkconstruction.Rmd`. DAP-seq libraries were processed and peaks called before `07_DAPseq_processing.Rmd`.
 
 ## Running the scripts
 
@@ -86,15 +86,15 @@ Exact package versions are listed in `sessionInfo.txt`.
 
 ## Reference genome and annotations
 
-*Sorghum bicolor* BTx623 v3.1.1 (Phytozome). TF annotations from [PlantTFDB/GRASSIUS].
+*Sorghum bicolor* BTx623 v3.1.1 (Phytozome). TF annotations from PlantTFDB, GRASSIUS and orthologs from Arabidopsis and Maize using OrthoFinder2.
 
 ## Citation
 
-If you use this code, please cite the paper above. [Add a Zenodo DOI for this repository at release.]
+If you use this code, please cite the paper above.
 
 ## Contact
 
-Kithmee De Silva, Department of Plant Biology, University of Illinois Urbana-Champaign. For questions, please open an issue in this repository.
+Kithmee De Silva, Department of Plant Biology, University of Illinois Urbana-Champaign. For questions, email kithmee2@iilinois.edu.
 
 ## License
 
